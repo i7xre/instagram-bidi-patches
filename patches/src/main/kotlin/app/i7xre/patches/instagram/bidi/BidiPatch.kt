@@ -63,6 +63,25 @@ private object ComposeMessageBoxFingerprint : Fingerprint(
     ),
 )
 
+/** Draws the hint and the text of the comment box where it is not a platform EditText, as in 461. */
+private object ComposeCommentBoxFingerprint : Fingerprint(
+    returnType = "Ljava/lang/Object;",
+    filters = listOf(
+        // Modifier.fillMaxWidth()
+        fieldAccess(opcode = Opcode.SGET_OBJECT),
+        fieldAccess(
+            opcode = Opcode.SGET_OBJECT,
+            type = "Landroidx/compose/ui/Alignment;",
+            location = MatchAfterImmediately(),
+        ),
+        methodCall(
+            definingClass = "Landroidx/compose/foundation/layout/BoxKt;",
+            parameters = listOf("Landroidx/compose/ui/Alignment;", "Z"),
+        ),
+        string("hintTextAnimation"),
+    ),
+)
+
 /** The platform EditText that is the message box in some chats and versions, and the comment box. */
 private object MessageBoxFingerprint : Fingerprint(
     definingClass = "Lcom/instagram/ui/widget/textview/ComposerAutoCompleteTextView;",
@@ -303,26 +322,56 @@ val bidiPatch = bytecodePatch(
             )
         }
 
-        // The text is narrower than the message box, so RTL text would start in the middle of it.
-        ComposeMessageBoxFingerprint.matchOrNull()?.let { box ->
-            box.method.apply {
-                val (padding, index) = box.instructionMatches.map { it.index }
-                val alignment = getInstruction<FiveRegisterInstruction>(index).registerC
-                val measurePolicy = getInstruction<OneRegisterInstruction>(index + 1).registerA
-                addInstructions(
-                    index + 2,
-                    """
-                        const/4 t0, 0x1    # propagateMinConstraints
-                        invoke-static { v$alignment, t0 }, ${getInstruction(index).getReference<MethodReference>()}
-                        move-result-object v$measurePolicy
-                    """,
-                )
-                // Keeps the text off the send button.
-                addInstructions(
-                    padding,
-                    "const/high16 v${getInstruction<FiveRegisterInstruction>(padding).registerD}, 0x41000000    # 8.0f",
-                )
+        // The text is narrower than its box, so RTL text would start in the middle of it.
+        listOf(ComposeMessageBoxFingerprint to 1, ComposeCommentBoxFingerprint to 2).forEach { (fingerprint, boxCall) ->
+            fingerprint.matchOrNull()?.let { box ->
+                box.method.apply {
+                    val index = box.instructionMatches[boxCall].index
+                    val alignment = getInstruction<FiveRegisterInstruction>(index).registerC
+                    val measurePolicy = getInstruction<OneRegisterInstruction>(index + 1).registerA
+                    addInstructions(
+                        index + 2,
+                        """
+                            const/4 t0, 0x1    # propagateMinConstraints
+                            invoke-static { v$alignment, t0 }, ${getInstruction(index).getReference<MethodReference>()}
+                            move-result-object v$measurePolicy
+                        """,
+                    )
+                }
             }
+        }
+
+        // The comment box also has a minimum height, so its text would move up. Adds wrapContentHeight() to its modifier.
+        ComposeCommentBoxFingerprint.matchOrNull()?.let { box ->
+            val index = box.instructionMatches.first().index
+            val modifier = box.method.getInstruction<OneRegisterInstruction>(index).registerA
+            val sizes = classDefBy(box.method.getInstruction(index).getReference<FieldReference>()!!.definingClass)
+            // Compose's constants: three that fill, two that wrap the width, and then the one that centers the height.
+            val wrapHeight = sizes.methods.first { it.name == "<clinit>" }.implementation!!.instructions
+                .filter { it.opcode == Opcode.SPUT_OBJECT }[5].getReference<FieldReference>()
+            val then = sizes.methods.firstNotNullOf { method ->
+                method.implementation?.instructions?.firstNotNullOfOrNull { instruction ->
+                    instruction.getReference<MethodReference>()?.takeIf {
+                        instruction.opcode == Opcode.INVOKE_INTERFACE && it.returnType == it.definingClass &&
+                            it.parameterTypes.map { type -> type.toString() } == listOf(it.definingClass)
+                    }
+                }
+            }
+            box.method.addInstructions(
+                index + 1,
+                """
+                    sget-object t0, $wrapHeight
+                    invoke-interface { v$modifier, t0 }, $then
+                    move-result-object v$modifier
+                """,
+            )
+        }
+
+        // Keeps the text off the send button.
+        ComposeMessageBoxFingerprint.matchOrNull()?.let { box ->
+            val padding = box.instructionMatches.first().index
+            val register = box.method.getInstruction<FiveRegisterInstruction>(padding).registerD
+            box.method.addInstructions(padding, "const/high16 v$register, 0x41000000    # 8.0f")
         }
     }
 }

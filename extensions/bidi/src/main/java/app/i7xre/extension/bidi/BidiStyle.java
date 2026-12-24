@@ -15,6 +15,7 @@ import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
 
@@ -45,6 +46,10 @@ public final class BidiStyle {
     private static final Pattern MIXED_NAME =
             Pattern.compile("\\P{L}*+\\p{script=Latin}[\\p{script=Latin}\\P{L}]*\\s[\\p{L}\\p{M}]+\\P{L}*+");
 
+    /** An English sentence of Instagram that quotes someone, such as "sam_1 commented: نص". It stays LTR, however long the quote is. */
+    private static final Pattern QUOTE_INTRO = Pattern.compile("[\u200E\u200F\u2066-\u2069]*[a-z0-9._]++[\u200E\u200F\u2066-\u2069]*,? "
+            + "[A-Za-z0-9._,'\u2019\u200E\u200F\u2066-\u2069 ]{0,120}?(?<= )(?:[a-z]{2,12}ed|sent)(?: [A-Za-z0-9._,'\u2019\u200E\u200F\u2066-\u2069 ]{0,120})?:\\s");
+
     /** For laid out text: the rule of {@link #textDirection}, for each paragraph. */
     public static final TextDirectionHeuristic PARAGRAPHS = new Paragraphs(false);
 
@@ -73,12 +78,25 @@ public final class BidiStyle {
         int gap = Math.round(8 * box.getResources().getDisplayMetrics().density);
         box.setPaddingRelative(box.getPaddingStart(), box.getPaddingTop(), box.getPaddingEnd() + gap, box.getPaddingBottom());
         box.addTextChangedListener(new TextWatcher() {
+            private int ownAlignment = View.TEXT_ALIGNMENT_TEXT_START;
+
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
 
             @Override
             public void afterTextChanged(Editable text) {
-                box.setTextDirection(isRtl(text) ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_FIRST_STRONG);
+                boolean rtl = isRtl(text);
+                box.setTextDirection(rtl ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_FIRST_STRONG);
+                // The comment box keeps every line on the left, also in RTL text.
+                int alignment = box.getTextAlignment();
+                boolean centered = alignment == View.TEXT_ALIGNMENT_CENTER
+                        || (box.getGravity() & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.CENTER_HORIZONTAL;
+                if (rtl && !centered && alignment != View.TEXT_ALIGNMENT_TEXT_START) {
+                    ownAlignment = alignment;
+                    box.setTextAlignment(View.TEXT_ALIGNMENT_TEXT_START);
+                } else if (!rtl && alignment == View.TEXT_ALIGNMENT_TEXT_START) {
+                    box.setTextAlignment(ownAlignment);
+                }
             }
         });
     }
@@ -122,7 +140,7 @@ public final class BidiStyle {
     }
 
     private static boolean isRtl(CharSequence text) {
-        if (!TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length())) return false;
+        if (!TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length()) || QUOTE_INTRO.matcher(text).lookingAt()) return false;
         String words = withoutEntities(text);
         int rtlLetters = 0;
         int letters = 0;

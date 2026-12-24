@@ -10,12 +10,17 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import android.content.pm.ApplicationInfo;
 import android.text.SpannableStringBuilder;
 import android.text.TextDirectionHeuristic;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.TextView;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.util.Arrays;
@@ -116,7 +121,7 @@ public class BidiStyleTest {
     @Test
     public void longTextIsFast() {
         char[] word = new char[20000];
-        for (String unit : Arrays.asList("a", "a ", "a.", "a-", "@a", "ا", "ا ", "a ا ", "😀", "www.")) {
+        for (String unit : Arrays.asList("a", "a ", "a.", "a-", "@a", "ا", "ا ", "a ا ", "😀", "www.", "a posted ", "sent ", "ed: ")) {
             for (int i = 0; i < word.length; i++) word[i] = unit.charAt(i % unit.length());
             String text = "ا " + new String(word) + "ا";
             long start = System.nanoTime();
@@ -138,6 +143,39 @@ public class BidiStyleTest {
             assertEquals(name, CONTENT, BidiStyle.textDirection(LTR, name));
         }
         assertEquals(RTL, BidiStyle.textDirection(LTR, "Sam سام هنا"));
+    }
+
+    @Test
+    public void englishSentenceThatQuotesRtlTextStaysLtr() {
+        String quote = "حسابي بدون صورة وفجأة ارتفع عدد مشاهداته";
+        for (String intro : Arrays.asList("f89562921 posted a thread that you might like: ", "sam_1 commented: ",
+                "\u200Esam_1\u200E mentioned you in a comment: ", "sam_1, a.b and 3 others liked your comment: ",
+                "sam_1 replied to your comment on x_y\u2019s post: ", "sam_1 sent you a message: ")) {
+            assertEquals(intro, CONTENT, BidiStyle.textDirection(LTR, intro + quote));
+            assertFalse(intro, isRtl(BidiStyle.PARAGRAPHS, intro + quote));
+        }
+        // The quote's other paragraphs are its own.
+        assertTrue(BidiStyle.PARAGRAPHS.isRtl("sam_1 commented: مرحبا\nمرحبا", 23, 5));
+        for (String text : Arrays.asList("minecraft: هي لعبتي المفضلة", "tesla model y: السيارة الجديدة", "OpenAI posted: تنهي الدعم",
+                "sam_1 commented مرحبا بالجميع", "قال sam_1 commented: مرحبا")) {
+            assertEquals(text, RTL, BidiStyle.textDirection(LTR, text));
+        }
+    }
+
+    @Test
+    public void rtlTextStartsOnTheRightOfAnyBox() {
+        RuntimeEnvironment.getApplication().getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
+        for (int gravity : new int[] {Gravity.START, Gravity.LEFT, Gravity.CENTER_HORIZONTAL}) {
+            TextView box = new TextView(RuntimeEnvironment.getApplication());
+            box.setGravity(gravity);
+            int alignment = box.getTextAlignment();
+            BidiStyle.followText(box);
+            box.setText("مرحبا", TextView.BufferType.EDITABLE);
+            assertEquals(gravity == Gravity.CENTER_HORIZONTAL ? alignment : View.TEXT_ALIGNMENT_TEXT_START, box.getTextAlignment());
+            box.setText("مرحبا بك");
+            box.setText("hello");
+            assertEquals(alignment, box.getTextAlignment());
+        }
     }
 
     @Test
