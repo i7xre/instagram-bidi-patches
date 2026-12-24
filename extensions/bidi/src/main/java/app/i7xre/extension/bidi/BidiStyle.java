@@ -7,11 +7,18 @@
 package app.i7xre.extension.bidi;
 
 import android.text.Editable;
+import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.StaticLayout;
+import android.text.TextDirectionHeuristic;
 import android.text.TextDirectionHeuristics;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
 import android.widget.TextView;
 
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class BidiStyle {
@@ -21,14 +28,28 @@ public final class BidiStyle {
     private static final int CONTENT = 3;
 
     /** Share of RTL letters that makes a text RTL, whatever word it opens with. */
-    private static final double RTL_SHARE = 0.3;
+    private static final double RTL_SHARE = 0.35;
+    private static final char RTL_MARK = '\u200F';
+    private static final char LTR_MARK = '\u200E';
 
-    /** Links, mentions and hashtags say nothing about the language around them. */
-    private static final Pattern ENTITIES = Pattern.compile("(?i:https?://|www\\.)\\S+|[@#][\\p{L}\\p{M}\\p{N}_.]+");
+    /** Links, addresses, mentions and hashtags say nothing about the language around them. */
+    private static final Pattern ENTITIES = Pattern.compile("(?i:https?://|www\\.)\\S+|(?:(?<![A-Za-z0-9_.+-])[A-Za-z0-9_.+-]++@|[@#])[\\p{L}\\p{M}\\p{N}_.-]+"
+            + "|(?<![A-Za-z0-9_.-])[A-Za-z0-9_-]++(?:\\.[A-Za-z][A-Za-z0-9_-]++)++(?:/\\S*)?");
 
-    /** A Latin name and one RTL word, such as "Sam سام". Names look like messages here, and this one opens LTR. */
+    private static final Pattern LATIN_NAME = Pattern.compile("(?<![A-Za-z0-9_.+-])[@#][A-Za-z_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?");
+
+    /** The account name that opens a caption or a comment preview in the feed. */
+    private static final Pattern ACCOUNT_NAME = Pattern.compile("^\u200E?[a-z0-9._]+\u200E?\\s");
+
+    /** A Latin name and one RTL word, such as "Sam سام". Names look like messages here, and this one opens LTR. Android 9 rejects \p{IsLatin}. */
     private static final Pattern MIXED_NAME =
-            Pattern.compile("\\P{L}*+\\p{IsLatin}[\\p{IsLatin}\\P{L}]*\\s[\\p{L}\\p{M}]+\\P{L}*+");
+            Pattern.compile("\\P{L}*+\\p{script=Latin}[\\p{script=Latin}\\P{L}]*\\s[\\p{L}\\p{M}]+\\P{L}*+");
+
+    /** For laid out text: the rule of {@link #textDirection}, for each paragraph. */
+    public static final TextDirectionHeuristic PARAGRAPHS = new Paragraphs(false);
+
+    /** The same for the feed, where an account name comes first. */
+    public static final TextDirectionHeuristic FEED_PARAGRAPHS = new Paragraphs(true);
 
     private BidiStyle() {}
 
@@ -36,7 +57,7 @@ public final class BidiStyle {
     public static int textDirection(int direction, String text) {
         // Isolated text is skipped, so the preview below stays LTR.
         if (direction != LTR || !TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length())) return direction;
-        return isRtl(text) && !MIXED_NAME.matcher(withoutEntities(text)).matches() ? RTL : CONTENT;
+        return isRtl(text) && !isMixedName(text) ? RTL : CONTENT;
     }
 
     /** Isolates an inbox preview that has RTL letters, so that the dot after it stays before its time. */
@@ -62,20 +83,80 @@ public final class BidiStyle {
         });
     }
 
+    /**
+     * In an RTL caption, the account name before it would pull its first number or Latin word to itself,
+     * and the @ or # of a Latin name (or an underscore at its end) would go to the wrong side.
+     */
+    public static SpannableStringBuilder appendCaption(SpannableStringBuilder start, CharSequence caption) {
+        if (!TextDirectionHeuristics.ANYRTL_LTR.isRtl(caption, 0, caption.length())) return start.append(caption);
+
+        int lineEnd = TextUtils.indexOf(caption, '\n');
+        if (PARAGRAPHS.isRtl(caption, 0, lineEnd < 0 ? caption.length() : lineEnd)) start.append(RTL_MARK);
+        int copied = 0;
+        Matcher name = LATIN_NAME.matcher(caption);
+        while (name.find()) {
+            start.append(caption, copied, name.start()).append(LTR_MARK);
+            start.append(caption, name.start(), name.end()).append(LTR_MARK);
+            copied = name.end();
+        }
+        return start.append(caption, copied, caption.length());
+    }
+
+    /** Stands in for the constructor of StaticLayout, which has no direction. */
+    public static StaticLayout feedLayout(CharSequence text, TextPaint paint, int width, Layout.Alignment alignment,
+            float spacingMultiplier, float spacingExtra, boolean includePadding) {
+        return StaticLayout.Builder.obtain(text, 0, text.length(), paint, width)
+                .setAlignment(alignment)
+                .setLineSpacing(spacingExtra, spacingMultiplier)
+                .setIncludePad(includePadding)
+                .setTextDirection(FEED_PARAGRAPHS)
+                .build();
+    }
+
     private static String withoutEntities(CharSequence text) {
         return ENTITIES.matcher(text).replaceAll("");
     }
 
+    private static boolean isMixedName(CharSequence text) {
+        return MIXED_NAME.matcher(withoutEntities(text)).matches();
+    }
+
     private static boolean isRtl(CharSequence text) {
+        if (!TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length())) return false;
         String words = withoutEntities(text);
         int rtlLetters = 0;
-        for (int i = 0; i < words.length(); i++) {
-            byte direction = Character.getDirectionality(words.charAt(i));
-            if (direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT
-                    || direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC) {
-                rtlLetters++;
-            }
+        int letters = 0;
+        for (int i = 0, letter; i < words.length(); i += Character.charCount(letter)) {
+            letter = words.codePointAt(i);
+            if (!Character.isLetter(letter)) continue;
+            byte direction = Character.getDirectionality(letter);
+            boolean rtl = direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT
+                    || direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC;
+            if (rtl) rtlLetters++;
+            if (rtl || direction == Character.DIRECTIONALITY_LEFT_TO_RIGHT) letters++;
         }
-        return rtlLetters > 0 && rtlLetters >= RTL_SHARE * words.length();
+        return rtlLetters > 0 && rtlLetters >= RTL_SHARE * letters;
+    }
+
+    private static final class Paragraphs implements TextDirectionHeuristic {
+        private final boolean feed;
+
+        Paragraphs(boolean feed) {
+            this.feed = feed;
+        }
+
+        @Override
+        public boolean isRtl(char[] text, int start, int count) {
+            return isRtl(new String(text, start, count), 0, count);
+        }
+
+        @Override
+        public boolean isRtl(CharSequence text, int start, int count) {
+            CharSequence paragraph = text.subSequence(start, start + count);
+            boolean rtl = feed
+                    ? BidiStyle.isRtl(ACCOUNT_NAME.matcher(paragraph).replaceFirst(""))
+                    : BidiStyle.isRtl(paragraph) && !isMixedName(paragraph);
+            return rtl || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, count);
+        }
     }
 }

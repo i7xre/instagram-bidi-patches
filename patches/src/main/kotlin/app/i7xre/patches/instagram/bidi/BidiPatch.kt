@@ -12,6 +12,7 @@ import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
@@ -25,11 +26,15 @@ import app.morphe.patcher.util.getReference
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 
 private const val HELPER = "Lapp/i7xre/extension/bidi/BidiStyle;"
+private const val HEURISTIC = "Landroid/text/TextDirectionHeuristic;"
+private const val LAYOUT_BUILDER = "Landroid/text/StaticLayout\$Builder;"
 
 /** Compose's AndroidParagraphIntrinsics constructor, which every Compose text goes through. */
 private object ParagraphIntrinsicsFingerprint : Fingerprint(
@@ -71,6 +76,89 @@ private object InboxPreviewFingerprint : Fingerprint(
         string("·", location = MatchAfterWithin(15)),
         string("__THREAD_ROW_DIGEST_BOUNDARY__"),
     ),
+)
+
+/** Lays out captions and comment previews in the feed. */
+private object FeedLayoutFingerprint : Fingerprint(
+    returnType = "Landroid/text/StaticLayout;",
+    parameters = listOf("Ljava/lang/CharSequence;"),
+    filters = listOf(
+        methodCall(definingClass = LAYOUT_BUILDER, name = "build"),
+        string("InvalidTextLayoutCreation"),
+    ),
+)
+
+private const val APPEND = "append"
+private const val RTL_MARK = "\u200F"
+private const val LTR_MARK = "\u200E"
+private const val SPANNABLE_BUILDER = "Landroid/text/SpannableStringBuilder;"
+
+/**
+ * Puts the account name before the caption. In an RTL interface, Instagram starts the caption with an RTL mark.
+ * The builder then gets that mark, a title, a line break and the caption.
+ */
+private object FullCaptionFingerprint : Fingerprint(
+    returnType = SPANNABLE_BUILDER,
+    filters = listOf(
+        string(RTL_MARK),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND, location = MatchAfterImmediately()),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND),
+        string("\n", location = MatchAfterImmediately()),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND, location = MatchAfterImmediately()),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND, location = MatchAfterImmediately()),
+    ),
+)
+
+/** The same for a caption that is cut with "more": the builder is created with the mark. */
+private object CutCaptionFingerprint : Fingerprint(
+    returnType = SPANNABLE_BUILDER,
+    filters = listOf(
+        string(RTL_MARK),
+        methodCall(
+            definingClass = SPANNABLE_BUILDER,
+            name = "<init>",
+            parameters = listOf("Ljava/lang/CharSequence;"),
+            location = MatchAfterWithin(1),
+        ),
+        string("", location = MatchAfterWithin(1)),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND),
+    ),
+)
+
+/** Writes the account name that opens a caption: a mark, the name and a space. */
+private object CaptionAccountFingerprint : Fingerprint(
+    returnType = SPANNABLE_BUILDER,
+    parameters = listOf("Landroid/content/Context;", "L", "Lkotlin/jvm/functions/Function0;"),
+    filters = listOf(
+        string(""),
+        string(RTL_MARK),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND),
+        string(" "),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND, location = MatchAfterImmediately()),
+    ),
+)
+
+/** Facebook's TextLayoutBuilder, which lays out Litho text. */
+private object LithoLayoutFingerprint : Fingerprint(
+    returnType = "Landroid/text/Layout;",
+    parameters = listOf(),
+    filters = listOf(string("TextLayoutBuilder")),
+)
+
+/** Captions are laid out once more, by the plain constructor and with the feed's own paint. */
+private class FeedConstructorFingerprint(feedLayout: String) : Fingerprint(
+    filters = listOf(
+        fieldAccess(definingClass = feedLayout, type = "Landroid/text/TextPaint;"),
+        methodCall(
+            definingClass = "Landroid/text/StaticLayout;",
+            name = "<init>",
+            parameters = FEED_CONSTRUCTOR_PARAMETERS,
+        ),
+    ),
+)
+
+private val FEED_CONSTRUCTOR_PARAMETERS = listOf(
+    "Ljava/lang/CharSequence;", "Landroid/text/TextPaint;", "I", "Landroid/text/Layout\$Alignment;", "F", "F", "Z",
 )
 
 @Suppress("unused")
@@ -120,6 +208,70 @@ val bidiPatch = bytecodePatch(
             MessageBoxFingerprint.instructionMatches.last().index,
             "invoke-static/range { p0 .. p0 }, $HELPER->followText(Landroid/widget/TextView;)V",
         )
+
+        FeedLayoutFingerprint.method.apply {
+            val build = FeedLayoutFingerprint.instructionMatches.first().index
+            val builder = getInstruction<FiveRegisterInstruction>(build).registerC
+            addInstructions(
+                build,
+                """
+                    sget-object t0, $HELPER->FEED_PARAGRAPHS:$HEURISTIC
+                    invoke-virtual { v$builder, t0 }, $LAYOUT_BUILDER->setTextDirection($HEURISTIC)$LAYOUT_BUILDER
+                """,
+            )
+        }
+
+        FeedConstructorFingerprint(FeedLayoutFingerprint.classDef.type).matchAll().forEach { match ->
+            val index = match.instructionMatches.last().index
+            val layout = match.method.getInstruction<RegisterRangeInstruction>(index).startRegister
+            match.method.replaceInstruction(
+                index,
+                "invoke-static/range { v${layout + 1} .. v${layout + 7} }, " +
+                    "$HELPER->feedLayout(${FEED_CONSTRUCTOR_PARAMETERS.joinToString("")})Landroid/text/StaticLayout;",
+            )
+            match.method.addInstructions(index + 1, "move-result-object v$layout")
+        }
+
+        listOf(FullCaptionFingerprint, CutCaptionFingerprint).forEach { fingerprint ->
+            fingerprint.matchOrNull()?.let { match ->
+                val index = match.instructionMatches.last().index
+                val append = match.method.getInstruction<FiveRegisterInstruction>(index)
+                match.method.replaceInstruction(
+                    index,
+                    "invoke-static { v${append.registerC}, v${append.registerD} }, " +
+                        "$HELPER->appendCaption(${SPANNABLE_BUILDER}Ljava/lang/CharSequence;)$SPANNABLE_BUILDER",
+                )
+            }
+        }
+
+        // An underscore at either end of the name would go to its other side in an RTL caption.
+        CaptionAccountFingerprint.matchOrNull()?.let { match ->
+            listOf(0 to LTR_MARK, 3 to "$LTR_MARK ").forEach { (string, text) ->
+                val index = match.instructionMatches[string].index
+                val register = match.method.getInstruction<OneRegisterInstruction>(index).registerA
+                match.method.replaceInstruction(index, "const-string v$register, \"$text\"")
+            }
+        }
+
+        // "… more" starts with an RTL mark only in an RTL interface. The mark changes nothing in an LTR caption.
+        FullCaptionFingerprint.matchOrNull()?.classDef?.methods?.forEach { method ->
+            val marks = method.implementation?.instructions?.withIndex()?.filter { (_, instruction) ->
+                instruction.getReference<StringReference>()?.string == RTL_MARK
+            }.orEmpty()
+            marks.map { it.index - 1 }.filter { it >= 0 && method.getInstruction(it).opcode == Opcode.IF_EQZ }
+                .forEach { method.replaceInstruction(it, "nop") }
+        }
+
+        LithoLayoutFingerprint.method.apply {
+            val firstStrong = instructions.indices.filter {
+                getInstruction(it).getReference<FieldReference>()?.name == "FIRSTSTRONG_LTR"
+            }
+            if (firstStrong.isEmpty()) throw PatchException("Litho text direction not found")
+            firstStrong.forEach {
+                val register = getInstruction<OneRegisterInstruction>(it).registerA
+                replaceInstruction(it, "sget-object v$register, $HELPER->PARAGRAPHS:$HEURISTIC")
+            }
+        }
 
         InboxPreviewFingerprint.matchAllOrNull()?.forEach { match ->
             val index = match.instructionMatches.first().index
