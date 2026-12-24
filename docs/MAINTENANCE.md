@@ -1,0 +1,32 @@
+# Maintenance
+
+## How it works
+
+`BidiStyle.java` decides the direction. It drops links, addresses, mentions and hashtags, then makes the text RTL when at least 35% of its letters are RTL. Below that, each paragraph follows its first letter. `BidiPatch.kt` connects it to Instagram:
+
+| Place | If it is not found |
+|---|---|
+| Compose text: messages, comments, inbox | the patch fails |
+| Message and comment box (`ComposerAutoCompleteTextView`) | the patch fails |
+| Feed `StaticLayout` builder and Litho text | the patch fails |
+| Feed `StaticLayout` constructor, caption, account name, "… more" | skipped silently |
+| Inbox preview dot, Compose message box | skipped silently |
+
+## A new Instagram version
+
+1. Apply the bundle to the new APK and fix any fingerprint that fails.
+2. Decompile the result and count the calls to `BidiStyle`: 13 in 456, 12 in 458 with every Piko patch, 13 in 461. A lower number means that an optional hook was skipped.
+3. Open the app, then look at a message, a comment, a caption (cut and expanded) and an English caption.
+4. Add the version to `compatibleWith` and to the README.
+
+## Keep in mind
+
+- Don't insert direction marks in Instagram's shared link and mention code. Text editors may use it, so the marks could end up in sent text.
+- Don't use `\p{IsLatin}` in a regex: Android 9 rejects it and the app crashes at launch. Use `\p{script=Latin}`.
+- 458 crashes in some x86 emulators without this patch too (`libhoudini`).
+
+## A release
+
+1. Set `version` in `gradle.properties`, then run `./gradlew buildAndroid :extensions:bidi:testDebugUnitTest`.
+2. Create the release `v<version>` with `patches-<version>.mpp`.
+3. Update `patches-bundle.json` on `main`. Morphe Manager reads the version and the download link from it.
