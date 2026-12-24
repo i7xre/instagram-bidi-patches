@@ -25,6 +25,7 @@ import app.morphe.patcher.string
 import app.morphe.patcher.util.getReference
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -35,6 +36,10 @@ import com.android.tools.smali.dexlib2.iface.reference.StringReference
 private const val HELPER = "Lapp/i7xre/extension/bidi/BidiStyle;"
 private const val HEURISTIC = "Landroid/text/TextDirectionHeuristic;"
 private const val LAYOUT_BUILDER = "Landroid/text/StaticLayout\$Builder;"
+private const val STRING = "Ljava/lang/String;"
+private val ARGUMENT_MOVES = setOf(
+    Opcode.MOVE, Opcode.MOVE_FROM16, Opcode.MOVE_OBJECT, Opcode.MOVE_OBJECT_FROM16,
+)
 
 /** Compose's AndroidParagraphIntrinsics constructor, which every Compose text goes through. */
 private object ParagraphIntrinsicsFingerprint : Fingerprint(
@@ -254,12 +259,25 @@ val bidiPatch = bytecodePatch(
         }
 
         // "… more" starts with an RTL mark only in an RTL interface. The mark changes nothing in an LTR caption.
-        FullCaptionFingerprint.matchOrNull()?.classDef?.methods?.forEach { method ->
-            val marks = method.implementation?.instructions?.withIndex()?.filter { (_, instruction) ->
-                instruction.getReference<StringReference>()?.string == RTL_MARK
-            }.orEmpty()
-            marks.map { it.index - 1 }.filter { it >= 0 && method.getInstruction(it).opcode == Opcode.IF_EQZ }
-                .forEach { method.replaceInstruction(it, "nop") }
+        FullCaptionFingerprint.matchOrNull()?.classDef?.let { caption ->
+            fun Instruction.isMark() = getReference<StringReference>()?.string == RTL_MARK
+            // 456 and 458 add the mark in a method of its own, and also check the interface before they call it.
+            val markMethod = caption.methods.firstOrNull { method ->
+                method.returnType == STRING && method.parameterTypes.map { it.toString() } == listOf(STRING, "Z") &&
+                    method.implementation?.instructions?.any { it.isMark() } == true
+            }?.name
+            fun Instruction.callsMark() = getReference<MethodReference>()?.let {
+                it.definingClass == caption.type && it.name == markMethod && it.returnType == STRING
+            } == true
+
+            caption.methods.filter { it.implementation != null }.forEach { method ->
+                val code = method.instructions.toList()
+                code.indices.filter { code[it].isMark() || code[it].callsMark() }.forEach { mark ->
+                    var check = mark - 1
+                    while (check >= 0 && code[check].opcode in ARGUMENT_MOVES) check--
+                    if (check >= 0 && code[check].opcode == Opcode.IF_EQZ) method.replaceInstruction(check, "nop")
+                }
+            }
         }
 
         LithoLayoutFingerprint.method.apply {

@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-24T18:34:21",
-  "description": "## 1.1.0\n\n* Post captions follow the direction of their text, cut or expanded\n* The direction is decided by letters, so numbers, emoji and links no longer change it\n* Fixed a crash at launch on Android 9",
-  "download_url": "https://github.com/i7xre/instagram-bidi-patches/releases/download/v1.1.0/patches-1.1.0.mpp",
+  "created_at": "2026-12-24T18:50:01",
+  "description": "## 1.1.1\n\n* \"… more\" stays at the end of a shortened caption in Instagram 456 and 458 too",
+  "download_url": "https://github.com/i7xre/instagram-bidi-patches/releases/download/v1.1.1/patches-1.1.1.mpp",
   "signature_download_url": "",
-  "version": "1.1.0"
+  "version": "1.1.1"
 }

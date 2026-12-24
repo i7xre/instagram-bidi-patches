@@ -23,6 +23,7 @@
 
 - Don't insert direction marks in Instagram's shared link and mention code. Text editors may use it, so the marks could end up in sent text.
 - Don't use `\p{IsLatin}` in a regex: Android 9 rejects it and the app crashes at launch. Use `\p{script=Latin}`.
+- In 456 and 458 the caller also checks the interface before it asks for the mark of "… more"; 461 has that check inline. After a change, look at a shortened caption that ends in a Latin word on each version.
 - 458 crashes in some x86 emulators without this patch too (`libhoudini`).
 
 ## A release
