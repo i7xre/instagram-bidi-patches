@@ -185,6 +185,40 @@ private val FEED_CONSTRUCTOR_PARAMETERS = listOf(
     "Ljava/lang/CharSequence;", "Landroid/text/TextPaint;", "I", "Landroid/text/Layout\$Alignment;", "F", "F", "Z",
 )
 
+private const val NOTIFICATION = "Landroid/app/Notification\$"
+private const val CHAR_SEQUENCE = "Ljava/lang/CharSequence;"
+
+/**
+ * Where AndroidX hands the text of a notification to Android: the text itself, its expanded form, its lines
+ * and its messages. AndroidX stores a message twice, so that one is changed when it is created.
+ */
+private val notificationTextFingerprints = listOf(
+    Fingerprint(
+        name = "<init>",
+        filters = listOf(
+            methodCall(definingClass = "${NOTIFICATION}Builder;", name = "setTicker", parameters = listOf(CHAR_SEQUENCE, "Landroid/widget/RemoteViews;")),
+            methodCall(definingClass = "${NOTIFICATION}Builder;", name = "setContentText"),
+        ),
+    ),
+    Fingerprint(
+        definingClass = "Landroidx/core/app/NotificationCompat\$BigTextStyle;",
+        filters = listOf(methodCall(definingClass = "${NOTIFICATION}BigTextStyle;", name = "bigText")),
+    ),
+    Fingerprint(
+        definingClass = "Landroidx/core/app/NotificationCompat\$InboxStyle;",
+        filters = listOf(methodCall(definingClass = "${NOTIFICATION}InboxStyle;", name = "addLine")),
+    ),
+    Fingerprint(
+        name = "<init>",
+        returnType = "V",
+        parameters = listOf("L", CHAR_SEQUENCE, "J"),
+        filters = listOf(
+            fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "Landroid/os/Bundle;"),
+            fieldAccess(opcode = Opcode.IPUT_OBJECT, type = CHAR_SEQUENCE, location = MatchAfterImmediately()),
+        ),
+    ),
+)
+
 @Suppress("unused")
 val bidiPatch = bytecodePatch(
     name = "Fix bidirectional text",
@@ -320,6 +354,24 @@ val bidiPatch = bytecodePatch(
                     move-result-object v$preview
                 """,
             )
+        }
+
+        // These only change how a notification reads, so a missing one doesn't stop the patch.
+        notificationTextFingerprints.forEach { fingerprint ->
+            fingerprint.matchOrNull()?.let { match ->
+                val index = match.instructionMatches.last().index
+                val text = when (val instruction = match.method.getInstruction(index)) {
+                    is FiveRegisterInstruction -> instruction.registerD
+                    else -> (instruction as TwoRegisterInstruction).registerA
+                }
+                match.method.addInstructions(
+                    index,
+                    """
+                        invoke-static/range { v$text .. v$text }, $HELPER->notificationText($CHAR_SEQUENCE)$CHAR_SEQUENCE
+                        move-result-object v$text
+                    """,
+                )
+            }
         }
 
         // The text is narrower than its box, so RTL text would start in the middle of it.

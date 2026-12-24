@@ -73,6 +73,31 @@ public final class BidiStyle {
         return (direction == RTL ? "\u2067" : "\u2068") + preview.substring(0, dot) + "\u2069" + preview.substring(dot);
     }
 
+    /**
+     * Android draws notifications itself, and gives each paragraph the direction of its first letter.
+     * Marks are all it can be told with. Text that needs none is returned as it is, also when it comes back marked.
+     */
+    public static CharSequence notificationText(CharSequence text) {
+        if (text == null || !TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length())) return text;
+
+        Matcher intro = QUOTE_INTRO.matcher(text);
+        if (intro.lookingAt()) {
+            int direction = textDirection(LTR, text.subSequence(intro.end(), text.length()).toString());
+            if (direction == LTR) return text;
+            return new SpannableStringBuilder(text).insert(intro.end(), direction == RTL ? "\u2067" : "\u2068").append('\u2069');
+        }
+
+        if (!isRtl(text) || isMixedName(text)) return text;
+        SpannableStringBuilder marked = new SpannableStringBuilder(text);
+        for (int end = text.length(), start; end >= 0; end = start - 1) {
+            start = TextUtils.lastIndexOf(text, '\n', end - 1) + 1;
+            if (start < end && !TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, end - start)) {
+                marked.insert(start, String.valueOf(RTL_MARK));
+            }
+        }
+        return marked.length() == text.length() ? text : marked;
+    }
+
     /** Gives the whole text of a message box one direction, so that an empty or emoji line doesn't move the cursor. */
     public static void followText(TextView box) {
         int gap = Math.round(8 * box.getResources().getDisplayMetrics().density);

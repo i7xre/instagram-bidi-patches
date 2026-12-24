@@ -15,7 +15,7 @@
 ## A new Instagram version
 
 1. Apply the bundle to the new APK and fix any fingerprint that fails.
-2. Decompile the result and count the calls to `BidiStyle`: 13 in 456, 12 in 458 with every Piko patch, 13 in 461. A lower number means that an optional hook was skipped.
+2. Decompile the result and count the calls to `BidiStyle`: 17 in 456, 16 in 458 with every Piko patch, 17 in 461. A lower number means that an optional hook was skipped.
 3. Open the app, then look at a message, a comment, a caption (cut and expanded) and an English caption.
 4. The comment box is a platform `EditText` in 458 and Compose in 461. The Compose hook makes no call to `BidiStyle`, so type Arabic in the box: it must start on the right.
 5. Add the version to `compatibleWith` and to the README.

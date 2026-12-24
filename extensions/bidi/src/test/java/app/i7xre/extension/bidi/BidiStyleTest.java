@@ -8,11 +8,16 @@ package app.i7xre.extension.bidi;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.content.pm.ApplicationInfo;
+import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextDirectionHeuristic;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
@@ -186,6 +191,33 @@ public class BidiStyleTest {
         assertEquals("\u2067مرحبا\u2069", BidiStyle.inboxPreview("مرحبا"));
         assertEquals("\u2068مرحبا hello there my friend\u2069 ·", BidiStyle.inboxPreview("مرحبا hello there my friend ·"));
         assertEquals("hello ·", BidiStyle.inboxPreview("hello ·"));
+    }
+
+    @Test
+    public void notificationTextIsMarkedOnlyWhereAndroidGetsItWrong() {
+        assertEquals("\u200FOpenAI تنهي دعم أجهزة Mac", notification("OpenAI تنهي دعم أجهزة Mac"));
+        assertEquals("مرحبا بالجميع\n\n\u200FOpenAI هنا\n", notification("مرحبا بالجميع\n\nOpenAI هنا\n"));
+        assertEquals("sam_1 commented: \u2067ما شاء الله 2027!\u2069", notification("sam_1 commented: ما شاء الله 2027!"));
+        assertEquals("sam_1 commented: \u2068see you in جدة on Friday!\u2069", notification("sam_1 commented: see you in جدة on Friday!"));
+        for (String text : Arrays.asList("", "hello", "مرحبا OpenAI", "Sam سام", "sam_1 commented: hello", "See you in جدة on Friday night")) {
+            assertSame(text, BidiStyle.notificationText(text));
+        }
+        assertNull(BidiStyle.notificationText(null));
+    }
+
+    private static String notification(String text) {
+        CharSequence marked = BidiStyle.notificationText(text);
+        assertSame("marked twice", marked, BidiStyle.notificationText(marked));
+        return marked.toString();
+    }
+
+    @Test
+    public void notificationTextKeepsItsStyle() {
+        SpannableStringBuilder text = new SpannableStringBuilder("OpenAI تنهي الدعم");
+        Object bold = new StyleSpan(Typeface.BOLD);
+        text.setSpan(bold, 0, 6, 0);
+        Spanned marked = (Spanned) BidiStyle.notificationText(text);
+        assertEquals("OpenAI", marked.subSequence(marked.getSpanStart(bold), marked.getSpanEnd(bold)).toString().replace("\u200F", ""));
     }
 
     @Test

@@ -2,7 +2,7 @@
 
 A [Morphe](https://morphe.software) patch that lays out right-to-left text (Arabic, Hebrew, Persian, Urdu…) in its own direction when Instagram's language is left-to-right, such as English. It works on its own or next to [Piko](https://github.com/crimera/piko).
 
-It covers messages, the message and comment boxes, inbox previews, comments, bios and post captions.
+It covers messages, the message and comment boxes, inbox previews, comments, bios, post captions and the notifications in the status bar.
 
 ## Install
 
