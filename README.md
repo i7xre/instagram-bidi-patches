@@ -51,7 +51,7 @@ Instagram 456.0.0.53.78, 458.0.0.58.163 and 461.0.0.0.0.
 
 - In an RTL comment, the `@` of a Latin name is drawn on its right. The same happens in a bio when the name ends in `_`.
 - Each paragraph follows its first letter, as Android does by default. Arabic text that opens with an English word, such as `minecraft هي لعبتي`, stays left-to-right.
-- Only the left-to-right interface has been tested.
+- The Arabic interface has been tested on 461 only, and not yet in chat messages and notifications.
 
 ## Build
 
