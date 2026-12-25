@@ -162,6 +162,20 @@ private object CaptionAccountFingerprint : Fingerprint(
     ),
 )
 
+/**
+ * Cuts a caption so that "… more" fits at the end of its last line. It measures the account name and the caption
+ * as one plain string, while the name is drawn in bold and is wider.
+ */
+private class CaptionCutFingerprint(feedLayout: String) : Fingerprint(
+    returnType = CHAR_SEQUENCE,
+    parameters = listOf(feedLayout, CHAR_SEQUENCE, CHAR_SEQUENCE, CHAR_SEQUENCE, "I", "Z"),
+    filters = listOf(
+        methodCall(definingClass = "Ljava/lang/StringBuilder;", name = "<init>", parameters = listOf(CHAR_SEQUENCE)),
+        methodCall(definingClass = "Ljava/lang/StringBuilder;", name = APPEND, location = MatchAfterImmediately()),
+        methodCall(definingClass = feedLayout, returnType = "Landroid/text/StaticLayout;"),
+    ),
+)
+
 /** Facebook's TextLayoutBuilder, which lays out Litho text. */
 private object LithoLayoutFingerprint : Fingerprint(
     returnType = "Landroid/text/Layout;",
@@ -185,39 +199,7 @@ private val FEED_CONSTRUCTOR_PARAMETERS = listOf(
     "Ljava/lang/CharSequence;", "Landroid/text/TextPaint;", "I", "Landroid/text/Layout\$Alignment;", "F", "F", "Z",
 )
 
-private const val NOTIFICATION = "Landroid/app/Notification\$"
 private const val CHAR_SEQUENCE = "Ljava/lang/CharSequence;"
-
-/**
- * Where AndroidX hands the text of a notification to Android: the text itself, its expanded form, its lines
- * and its messages. AndroidX stores a message twice, so that one is changed when it is created.
- */
-private val notificationTextFingerprints = listOf(
-    Fingerprint(
-        name = "<init>",
-        filters = listOf(
-            methodCall(definingClass = "${NOTIFICATION}Builder;", name = "setTicker", parameters = listOf(CHAR_SEQUENCE, "Landroid/widget/RemoteViews;")),
-            methodCall(definingClass = "${NOTIFICATION}Builder;", name = "setContentText"),
-        ),
-    ),
-    Fingerprint(
-        definingClass = "Landroidx/core/app/NotificationCompat\$BigTextStyle;",
-        filters = listOf(methodCall(definingClass = "${NOTIFICATION}BigTextStyle;", name = "bigText")),
-    ),
-    Fingerprint(
-        definingClass = "Landroidx/core/app/NotificationCompat\$InboxStyle;",
-        filters = listOf(methodCall(definingClass = "${NOTIFICATION}InboxStyle;", name = "addLine")),
-    ),
-    Fingerprint(
-        name = "<init>",
-        returnType = "V",
-        parameters = listOf("L", CHAR_SEQUENCE, "J"),
-        filters = listOf(
-            fieldAccess(opcode = Opcode.IPUT_OBJECT, type = "Landroid/os/Bundle;"),
-            fieldAccess(opcode = Opcode.IPUT_OBJECT, type = CHAR_SEQUENCE, location = MatchAfterImmediately()),
-        ),
-    ),
-)
 
 @Suppress("unused")
 val bidiPatch = bytecodePatch(
@@ -333,6 +315,27 @@ val bidiPatch = bytecodePatch(
             }
         }
 
+        // Without this, a shortened caption can take one line more.
+        CaptionCutFingerprint(FeedLayoutFingerprint.classDef.type).matchOrNull()?.let { match ->
+            val (name, caption, layout) = match.instructionMatches.map { match.method.getInstruction<FiveRegisterInstruction>(it.index) }
+            val index = match.instructionMatches.last().index
+            // Holds the layout after this call, so it is free before it.
+            val styled = match.method.getInstruction<OneRegisterInstruction>(index + 1).registerA
+            match.method.replaceInstruction(
+                index,
+                "invoke-virtual { v${layout.registerC}, v$styled }, ${layout.getReference<MethodReference>()}",
+            )
+            match.method.addInstructions(
+                index,
+                """
+                    filled-new-array { v${name.registerD}, v${caption.registerD} }, [$CHAR_SEQUENCE
+                    move-result-object v$styled
+                    invoke-static { v$styled }, Landroid/text/TextUtils;->concat([$CHAR_SEQUENCE)$CHAR_SEQUENCE
+                    move-result-object v$styled
+                """,
+            )
+        }
+
         LithoLayoutFingerprint.method.apply {
             val firstStrong = instructions.indices.filter {
                 getInstruction(it).getReference<FieldReference>()?.name == "FIRSTSTRONG_LTR"
@@ -354,24 +357,6 @@ val bidiPatch = bytecodePatch(
                     move-result-object v$preview
                 """,
             )
-        }
-
-        // These only change how a notification reads, so a missing one doesn't stop the patch.
-        notificationTextFingerprints.forEach { fingerprint ->
-            fingerprint.matchOrNull()?.let { match ->
-                val index = match.instructionMatches.last().index
-                val text = when (val instruction = match.method.getInstruction(index)) {
-                    is FiveRegisterInstruction -> instruction.registerD
-                    else -> (instruction as TwoRegisterInstruction).registerA
-                }
-                match.method.addInstructions(
-                    index,
-                    """
-                        invoke-static/range { v$text .. v$text }, $HELPER->notificationText($CHAR_SEQUENCE)$CHAR_SEQUENCE
-                        move-result-object v$text
-                    """,
-                )
-            }
         }
 
         // The text is narrower than its box, so RTL text would start in the middle of it.

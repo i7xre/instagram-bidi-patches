@@ -8,16 +8,12 @@ package app.i7xre.extension.bidi;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.content.pm.ApplicationInfo;
-import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
-import android.text.Spanned;
 import android.text.TextDirectionHeuristic;
-import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
@@ -38,35 +34,29 @@ public class BidiStyleTest {
     private static final int CONTENT = 3;
 
     @Test
-    public void mostlyRtlTextIsRtl() {
-        for (String text : Arrays.asList("مرحبا", "minecraft هي لعبتي المفضلة", "minecraft הוא משחק טוב",
-                "minecraft بازی خوبی است", "minecraft بہترین کھیل ہے", "OpenAI تنهي دعم", "@user.name بالضبط",
-                "https://example.com/a/long/path شوف هذا", "👏 مرحبا\n\n123",
-                "🚨 OpenAI تنهي دعم أجهزة Mac بمعالجات Intel لتطبيقَي ChatGPT وCodex.\n\n💻")) {
+    public void textThatOpensWithAnRtlLetterIsRtl() {
+        for (String text : Arrays.asList("مرحبا", "انا احب minecraft", "אני אוהב minecraft", "من minecraft را دوست دارم", "👏 مرحبا\n\n123",
+                "25 ألف ممرض", "مرحبا hello there my friend", "@user.name بالضبط", "@2pac @some.long_name.1 هلا", "#BTS رائع", "𞤀𞤣𞤤𞤢𞤥 Pulaar",
+                "باري Barry", "مرحبا OpenAI\n\n😀\n\nقال")) {
             assertEquals(text, RTL, BidiStyle.textDirection(LTR, text));
         }
     }
 
     @Test
-    public void fewRtlLettersFollowTheFirstLetter() {
-        for (String text : Arrays.asList("hello my friend قال", "I like the word مرحبا a lot", "مرحبا\nhello my friend",
-                "#مرحبا")) {
-            assertEquals(text, CONTENT, BidiStyle.textDirection(LTR, text));
+    public void textThatOpensWithALatinLetterIsLeftAlone() {
+        for (String text : Arrays.asList("minecraft هي لعبتي المفضلة", "🚨 OpenAI تنهي دعم أجهزة Mac بمعالجات Intel", "Barry باري",
+                "I love my كبسة ومندي", "See you in جدة on Friday", "Game of Thrones أفضل مسلسل", "Add to cart ما يضبط", "25 iPhone وصلت",
+                "https://example.com شوف هذا", "sales@example.com تواصل", "sam_1 commented: ما شاء الله 2027!", "@user hello مرحبا",
+                "hello مرحبا\n\nminecraft هي لعبتي", "é مرحبا")) {
+            assertEquals(text, LTR, BidiStyle.textDirection(LTR, text));
+            assertFalse(text, isRtl(BidiStyle.PARAGRAPHS, text));
+            assertSame(text, BidiStyle.inboxPreview(text));
         }
-        // 4 of 11 letters, and 3 of 9.
-        assertEquals(RTL, BidiStyle.textDirection(LTR, "قالت abcdefg"));
-        assertEquals(CONTENT, BidiStyle.textDirection(LTR, "قال abcdef"));
     }
 
     @Test
-    public void onlyLettersCount() {
-        for (String text : Arrays.asList("OpenAI 😂😂😂😂😂😂😂😂😂😂 تنهي الدعم", "iPhone جَدِيدٌ لِلْبَيْعِ", "Tesla 1,200,000 - 2,500,000 ريال فقط",
-                "Kia ........................ وصلت اليوم", "sales@my-company.com تواصل", "shop.example.com/a-long/path هنا",
-                "@some.long_name.1 هلا والله", "Pulaar 𞤀𞤣𞤤𞤢𞤥 𞤆𞤵𞤤𞤢𞤪", "Python میخوام یاد بگیرم", "Zoom לא עובד היום", "Google کا نیا فون")) {
-            assertEquals(text, RTL, BidiStyle.textDirection(LTR, text));
-        }
-        for (String text : Arrays.asList("See you in جدة on Friday night", "She said شكرا and smiled at me",
-                "The best كبسة recipe you will ever try", "Our shop is called ورد, visit example.com")) {
+    public void paragraphsOfBothKindsFollowTheirOwnLetter() {
+        for (String text : Arrays.asList("مرحبا\nhello", "hello\nمرحبا", "OpenAI تنهي الدعم\n\nمرحبا")) {
             assertEquals(text, CONTENT, BidiStyle.textDirection(LTR, text));
         }
     }
@@ -74,10 +64,10 @@ public class BidiStyleTest {
     @Test
     public void eachLaidOutParagraphHasItsOwnDirection() {
         for (TextDirectionHeuristic heuristic : Arrays.asList(BidiStyle.PARAGRAPHS, BidiStyle.FEED_PARAGRAPHS)) {
-            for (String text : Arrays.asList("مرحبا", "minecraft هي لعبتي", "مرحبا hello there my friend")) {
+            for (String text : Arrays.asList("مرحبا", "@user مرحبا", "#مرحبا", "مرحبا hello there my friend")) {
                 assertTrue(text, isRtl(heuristic, text));
             }
-            for (String text : Arrays.asList("", "hello world", "123 😀", "Our shop is called ورد, visit us")) {
+            for (String text : Arrays.asList("", "hello world", "123 😀", "Our shop is called ورد, visit us", "OpenAI تنهي الدعم")) {
                 assertFalse(text, isRtl(heuristic, text));
             }
             // Only the given range counts.
@@ -94,15 +84,22 @@ public class BidiStyleTest {
         assertTrue(isRtl(BidiStyle.FEED_PARAGRAPHS, "\u200E_a.very_long_account_name_\u200E \u200Fهلا"));
         assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "\u200Ename\u200E hello \u200F… more"));
         assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "alarabiya Learn the word سلام today"));
-        assertFalse(isRtl(BidiStyle.PARAGRAPHS, "Sam سام"));
+        assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "alarabiya minecraft هي لعبتي"));
+        // No letter outside the names, only the mark of "… more".
+        assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "\u200Ename\u200E 😍 #love \u200F… more"));
+        // A later line that opens the same way is not an account name.
+        String caption = BidiStyle.appendCaption(new SpannableStringBuilder("name "), "Hi\nminecraft هي لعبتي\n25 ألف").toString();
+        assertEquals("name Hi\n\u200E\u200Eminecraft هي لعبتي\n25 ألف", caption);
+        assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, caption.split("\n")[1]));
+        assertTrue(isRtl(BidiStyle.FEED_PARAGRAPHS, caption.split("\n")[2]));
     }
 
     @Test
     public void rtlCaptionIsKeptApartFromTheAccountName() {
-        for (String text : Arrays.asList("25 ألف ممرض", "OpenAI تنهي الدعم", "\"لم يكمل\"\nhello", "مرحبا")) {
+        for (String text : Arrays.asList("25 ألف ممرض", "\"لم يكمل\"\nhello", "مرحبا")) {
             assertEquals(text, "\u200F", startOfCaption(text));
         }
-        for (String text : Arrays.asList("", "hello", "25 things", "Learn the word سلام today", "hello\nمرحبا")) {
+        for (String text : Arrays.asList("", "hello", "25 things", "Learn the word سلام today", "hello\nمرحبا", "OpenAI تنهي الدعم")) {
             assertEquals(text, "", startOfCaption(text));
         }
     }
@@ -126,7 +123,7 @@ public class BidiStyleTest {
     @Test
     public void longTextIsFast() {
         char[] word = new char[20000];
-        for (String unit : Arrays.asList("a", "a ", "a.", "a-", "@a", "ا", "ا ", "a ا ", "😀", "www.", "a posted ", "sent ", "ed: ")) {
+        for (String unit : Arrays.asList("a", "a ", "a.", "a-", "@a", "ا", "ا ", "a ا ", "😀", "www.", "@", "\n", "a\n", "1.", ".")) {
             for (int i = 0; i < word.length; i++) word[i] = unit.charAt(i % unit.length());
             String text = "ا " + new String(word) + "ا";
             long start = System.nanoTime();
@@ -140,31 +137,6 @@ public class BidiStyleTest {
         boolean rtl = heuristic.isRtl(text, 0, text.length());
         assertEquals(rtl, heuristic.isRtl(text.toCharArray(), 0, text.length()));
         return rtl;
-    }
-
-    @Test
-    public void mixedNamesKeepTheirOrder() {
-        for (String name : Arrays.asList("Sam سام", "Sam سام 🖤", "🖤 José سام", "M. Ali علي", "Dana דנה")) {
-            assertEquals(name, CONTENT, BidiStyle.textDirection(LTR, name));
-        }
-        assertEquals(RTL, BidiStyle.textDirection(LTR, "Sam سام هنا"));
-    }
-
-    @Test
-    public void englishSentenceThatQuotesRtlTextStaysLtr() {
-        String quote = "حسابي بدون صورة وفجأة ارتفع عدد مشاهداته";
-        for (String intro : Arrays.asList("f89562921 posted a thread that you might like: ", "sam_1 commented: ",
-                "\u200Esam_1\u200E mentioned you in a comment: ", "sam_1, a.b and 3 others liked your comment: ",
-                "sam_1 replied to your comment on x_y\u2019s post: ", "sam_1 sent you a message: ")) {
-            assertEquals(intro, CONTENT, BidiStyle.textDirection(LTR, intro + quote));
-            assertFalse(intro, isRtl(BidiStyle.PARAGRAPHS, intro + quote));
-        }
-        // The quote's other paragraphs are its own.
-        assertTrue(BidiStyle.PARAGRAPHS.isRtl("sam_1 commented: مرحبا\nمرحبا", 23, 5));
-        for (String text : Arrays.asList("minecraft: هي لعبتي المفضلة", "tesla model y: السيارة الجديدة", "OpenAI posted: تنهي الدعم",
-                "sam_1 commented مرحبا بالجميع", "قال sam_1 commented: مرحبا")) {
-            assertEquals(text, RTL, BidiStyle.textDirection(LTR, text));
-        }
     }
 
     @Test
@@ -184,40 +156,26 @@ public class BidiStyleTest {
     }
 
     @Test
+    public void aBoxHasOneSideUnlessItsLinesDiffer() {
+        RuntimeEnvironment.getApplication().getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
+        TextView box = new TextView(RuntimeEnvironment.getApplication());
+        BidiStyle.followText(box);
+        box.setText("مرحبا\n\n😀", TextView.BufferType.EDITABLE);
+        assertEquals(View.TEXT_DIRECTION_RTL, box.getTextDirection());
+        for (String text : Arrays.asList("مرحبا\nhello", "I love my كبسة ومندي", "")) {
+            box.setText(text);
+            assertEquals(text, View.TEXT_DIRECTION_FIRST_STRONG, box.getTextDirection());
+        }
+    }
+
+    @Test
     public void inboxPreviewKeepsItsDotLast() {
         String preview = BidiStyle.inboxPreview("انا احب minecraft ·");
         assertEquals("\u2067انا احب minecraft\u2069 ·", preview);
         assertEquals(LTR, BidiStyle.textDirection(LTR, preview));
         assertEquals("\u2067مرحبا\u2069", BidiStyle.inboxPreview("مرحبا"));
-        assertEquals("\u2068مرحبا hello there my friend\u2069 ·", BidiStyle.inboxPreview("مرحبا hello there my friend ·"));
+        assertEquals("\u2067مرحبا hello there my friend\u2069 ·", BidiStyle.inboxPreview("مرحبا hello there my friend ·"));
         assertEquals("hello ·", BidiStyle.inboxPreview("hello ·"));
-    }
-
-    @Test
-    public void notificationTextIsMarkedOnlyWhereAndroidGetsItWrong() {
-        assertEquals("\u200FOpenAI تنهي دعم أجهزة Mac", notification("OpenAI تنهي دعم أجهزة Mac"));
-        assertEquals("مرحبا بالجميع\n\n\u200FOpenAI هنا\n", notification("مرحبا بالجميع\n\nOpenAI هنا\n"));
-        assertEquals("sam_1 commented: \u2067ما شاء الله 2027!\u2069", notification("sam_1 commented: ما شاء الله 2027!"));
-        assertEquals("sam_1 commented: \u2068see you in جدة on Friday!\u2069", notification("sam_1 commented: see you in جدة on Friday!"));
-        for (String text : Arrays.asList("", "hello", "مرحبا OpenAI", "Sam سام", "sam_1 commented: hello", "See you in جدة on Friday night")) {
-            assertSame(text, BidiStyle.notificationText(text));
-        }
-        assertNull(BidiStyle.notificationText(null));
-    }
-
-    private static String notification(String text) {
-        CharSequence marked = BidiStyle.notificationText(text);
-        assertSame("marked twice", marked, BidiStyle.notificationText(marked));
-        return marked.toString();
-    }
-
-    @Test
-    public void notificationTextKeepsItsStyle() {
-        SpannableStringBuilder text = new SpannableStringBuilder("OpenAI تنهي الدعم");
-        Object bold = new StyleSpan(Typeface.BOLD);
-        text.setSpan(bold, 0, 6, 0);
-        Spanned marked = (Spanned) BidiStyle.notificationText(text);
-        assertEquals("OpenAI", marked.subSequence(marked.getSpanStart(bold), marked.getSpanEnd(bold)).toString().replace("\u200F", ""));
     }
 
     @Test

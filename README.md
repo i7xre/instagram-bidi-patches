@@ -4,7 +4,7 @@
 
 A [Morphe](https://morphe.software) patch that lays out right-to-left text (Arabic, Hebrew, Persian, Urdu…) in its own direction when Instagram's language is left-to-right, such as English. It works on its own or next to [Piko](https://github.com/crimera/piko).
 
-It covers messages, the message and comment boxes, inbox previews, comments, bios, post captions and the notifications in the status bar.
+It covers messages, the message and comment boxes, inbox previews, comments, bios and post captions.
 
 ## Install
 
@@ -21,8 +21,7 @@ Instagram 456.0.0.53.78, 458.0.0.58.163 and 461.0.0.0.0.
 ## Known limits
 
 - In an RTL comment, the `@` of a Latin name is drawn on its right. The same happens in a bio when the name ends in `_`.
-- An English sentence with many Arabic words can turn right-to-left.
-- A shortened caption can take a third line.
+- Each paragraph follows its first letter, as Android does by default. Arabic text that opens with an English word, such as `minecraft هي لعبتي`, stays left-to-right.
 - Only the left-to-right interface has been tested.
 
 ## Build

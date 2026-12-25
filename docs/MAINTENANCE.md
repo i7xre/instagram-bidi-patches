@@ -2,22 +2,22 @@
 
 ## How it works
 
-`BidiStyle.java` decides the direction. It drops links, addresses, mentions and hashtags, then makes the text RTL when at least 35% of its letters are RTL. Below that, each paragraph follows its first letter. An English sentence of Instagram that quotes someone ("sam_1 commented: …") stays LTR. `BidiPatch.kt` connects it to Instagram:
+`BidiStyle.java` decides the direction: each paragraph follows its first letter, the default of Android and of [Unicode](https://www.unicode.org/reports/tr9/#P2) (P2, P3). Mentions and hashtags in Latin letters are skipped, because a reply opens with one in any language. Text that opens with a Latin letter stays as Instagram has it, also when the rest is Arabic: rules that count words guess wrong too often. `BidiPatch.kt` connects it to Instagram:
 
 | Place | If it is not found |
 |---|---|
 | Compose text: messages, comments, inbox | the patch fails |
 | Message and comment box (`ComposerAutoCompleteTextView`) | the patch fails |
 | Feed `StaticLayout` builder and Litho text | the patch fails |
-| Feed `StaticLayout` constructor, caption, account name, "… more" | skipped silently |
+| Feed `StaticLayout` constructor, caption, account name, "… more", caption cutter | skipped silently |
 | Inbox preview dot, Compose message box, Compose comment box | skipped silently |
 
 ## A new Instagram version
 
 1. Apply the bundle to the new APK and fix any fingerprint that fails.
-2. Decompile the result and count the calls to `BidiStyle`: 17 in 456, 16 in 458 with every Piko patch, 17 in 461. A lower number means that an optional hook was skipped.
+2. Decompile the result and count the calls to `BidiStyle`: 13 in 456, 12 in 458 with every Piko patch, 13 in 461. A lower number means that an optional hook was skipped.
 3. Open the app, then look at a message, a comment, a caption (cut and expanded) and an English caption.
-4. The comment box is a platform `EditText` in 458 and Compose in 461. The Compose hook makes no call to `BidiStyle`, so type Arabic in the box: it must start on the right.
+4. The comment box is a platform `EditText` in 458 and Compose in 461. The Compose hook makes no call to `BidiStyle` (nor does the caption cutter: look for `TextUtils.concat` in it), so type Arabic in the box: it must start on the right.
 5. Add the version to `compatibleWith` and to the README.
 
 ## Keep in mind

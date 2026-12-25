@@ -28,27 +28,21 @@ public final class BidiStyle {
     private static final int RTL = 2;
     private static final int CONTENT = 3;
 
-    /** Share of RTL letters that makes a text RTL, whatever word it opens with. */
-    private static final double RTL_SHARE = 0.35;
     private static final char RTL_MARK = '\u200F';
     private static final char LTR_MARK = '\u200E';
 
-    /** Links, addresses, mentions and hashtags say nothing about the language around them. */
-    private static final Pattern ENTITIES = Pattern.compile("(?i:https?://|www\\.)\\S+|(?:(?<![A-Za-z0-9_.+-])[A-Za-z0-9_.+-]++@|[@#])[\\p{L}\\p{M}\\p{N}_.-]+"
-            + "|(?<![A-Za-z0-9_.-])[A-Za-z0-9_-]++(?:\\.[A-Za-z][A-Za-z0-9_-]++)++(?:/\\S*)?");
+    /** Mentions and hashtags in Latin letters. A reply opens with one in any language, so they don't set the direction. */
+    private static final Pattern OPENING_NAME = Pattern.compile("[@#][\\p{script=Latin}\\p{N}_.]+");
 
-    private static final Pattern LATIN_NAME = Pattern.compile("(?<![A-Za-z0-9_.+-])[@#][A-Za-z_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?");
+    /**
+     * Where a caption needs marks: around these names, and before a later line that opens with a Latin word, which would
+     * pass for the account name. Android 9 rejects \p{IsLatin}.
+     */
+    private static final Pattern CAPTION_MARKS = Pattern.compile("(?<![A-Za-z0-9_.+-])[@#][A-Za-z_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?"
+            + "|(?<=\n)(?=[0-9._]*[a-z][a-z0-9._]*\\s)");
 
-    /** The account name that opens a caption or a comment preview in the feed. */
-    private static final Pattern ACCOUNT_NAME = Pattern.compile("^\u200E?[a-z0-9._]+\u200E?\\s");
-
-    /** A Latin name and one RTL word, such as "Sam سام". Names look like messages here, and this one opens LTR. Android 9 rejects \p{IsLatin}. */
-    private static final Pattern MIXED_NAME =
-            Pattern.compile("\\P{L}*+\\p{script=Latin}[\\p{script=Latin}\\P{L}]*\\s[\\p{L}\\p{M}]+\\P{L}*+");
-
-    /** An English sentence of Instagram that quotes someone, such as "sam_1 commented: نص". It stays LTR, however long the quote is. */
-    private static final Pattern QUOTE_INTRO = Pattern.compile("[\u200E\u200F\u2066-\u2069]*[a-z0-9._]++[\u200E\u200F\u2066-\u2069]*,? "
-            + "[A-Za-z0-9._,'\u2019\u200E\u200F\u2066-\u2069 ]{0,120}?(?<= )(?:[a-z]{2,12}ed|sent)(?: [A-Za-z0-9._,'\u2019\u200E\u200F\u2066-\u2069 ]{0,120})?:\\s");
+    /** The account name that opens a caption or a comment preview in the feed, with a mark on both sides or on none. */
+    private static final Pattern ACCOUNT_NAME = Pattern.compile("^(\u200E?)[a-z0-9._]+\\1\\s");
 
     /** For laid out text: the rule of {@link #textDirection}, for each paragraph. */
     public static final TextDirectionHeuristic PARAGRAPHS = new Paragraphs(false);
@@ -58,14 +52,20 @@ public final class BidiStyle {
 
     private BidiStyle() {}
 
-    /** Changes only LTR text that has RTL letters. If they are few, each paragraph follows its first letter. */
+    /**
+     * Each paragraph follows its first letter, as Android and Unicode do by default. Text without a paragraph that opens
+     * with an RTL letter is left as Instagram has it.
+     */
     public static int textDirection(int direction, String text) {
         // Isolated text is skipped, so the preview below stays LTR.
         if (direction != LTR || !TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length())) return direction;
-        return isRtl(text) && !isMixedName(text) ? RTL : CONTENT;
+        int directions = 0;
+        for (String paragraph : text.split("\n")) directions |= opening(paragraph);
+        // LTR and RTL paragraphs together make CONTENT.
+        return directions == 0 ? LTR : directions;
     }
 
-    /** Isolates an inbox preview that has RTL letters, so that the dot after it stays before its time. */
+    /** Isolates an inbox preview that opens with an RTL letter, so that the dot after it stays before its time. */
     public static String inboxPreview(String preview) {
         int direction = preview == null ? LTR : textDirection(LTR, preview);
         if (direction == LTR) return preview;
@@ -73,32 +73,7 @@ public final class BidiStyle {
         return (direction == RTL ? "\u2067" : "\u2068") + preview.substring(0, dot) + "\u2069" + preview.substring(dot);
     }
 
-    /**
-     * Android draws notifications itself, and gives each paragraph the direction of its first letter.
-     * Marks are all it can be told with. Text that needs none is returned as it is, also when it comes back marked.
-     */
-    public static CharSequence notificationText(CharSequence text) {
-        if (text == null || !TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length())) return text;
-
-        Matcher intro = QUOTE_INTRO.matcher(text);
-        if (intro.lookingAt()) {
-            int direction = textDirection(LTR, text.subSequence(intro.end(), text.length()).toString());
-            if (direction == LTR) return text;
-            return new SpannableStringBuilder(text).insert(intro.end(), direction == RTL ? "\u2067" : "\u2068").append('\u2069');
-        }
-
-        if (!isRtl(text) || isMixedName(text)) return text;
-        SpannableStringBuilder marked = new SpannableStringBuilder(text);
-        for (int end = text.length(), start; end >= 0; end = start - 1) {
-            start = TextUtils.lastIndexOf(text, '\n', end - 1) + 1;
-            if (start < end && !TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, end - start)) {
-                marked.insert(start, String.valueOf(RTL_MARK));
-            }
-        }
-        return marked.length() == text.length() ? text : marked;
-    }
-
-    /** Gives the whole text of a message box one direction, so that an empty or emoji line doesn't move the cursor. */
+    /** Gives an RTL text in a message box one direction, so that an empty or emoji line doesn't move the cursor. */
     public static void followText(TextView box) {
         int gap = Math.round(8 * box.getResources().getDisplayMetrics().density);
         box.setPaddingRelative(box.getPaddingStart(), box.getPaddingTop(), box.getPaddingEnd() + gap, box.getPaddingBottom());
@@ -110,8 +85,9 @@ public final class BidiStyle {
 
             @Override
             public void afterTextChanged(Editable text) {
-                boolean rtl = isRtl(text);
-                box.setTextDirection(rtl ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_FIRST_STRONG);
+                int direction = textDirection(LTR, text.toString());
+                boolean rtl = direction != LTR;
+                box.setTextDirection(direction == RTL ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_FIRST_STRONG);
                 // The comment box keeps every line on the left, also in RTL text.
                 int alignment = box.getTextAlignment();
                 boolean centered = alignment == View.TEXT_ALIGNMENT_CENTER
@@ -136,7 +112,7 @@ public final class BidiStyle {
         int lineEnd = TextUtils.indexOf(caption, '\n');
         if (PARAGRAPHS.isRtl(caption, 0, lineEnd < 0 ? caption.length() : lineEnd)) start.append(RTL_MARK);
         int copied = 0;
-        Matcher name = LATIN_NAME.matcher(caption);
+        Matcher name = CAPTION_MARKS.matcher(caption);
         while (name.find()) {
             start.append(caption, copied, name.start()).append(LTR_MARK);
             start.append(caption, name.start(), name.end()).append(LTR_MARK);
@@ -156,29 +132,21 @@ public final class BidiStyle {
                 .build();
     }
 
-    private static String withoutEntities(CharSequence text) {
-        return ENTITIES.matcher(text).replaceAll("");
-    }
-
-    private static boolean isMixedName(CharSequence text) {
-        return MIXED_NAME.matcher(withoutEntities(text)).matches();
-    }
-
-    private static boolean isRtl(CharSequence text) {
-        if (!TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length()) || QUOTE_INTRO.matcher(text).lookingAt()) return false;
-        String words = withoutEntities(text);
-        int rtlLetters = 0;
-        int letters = 0;
+    /** Direction of the first letter, or 0. */
+    private static int opening(CharSequence text) {
+        String words = OPENING_NAME.matcher(text).replaceAll("");
         for (int i = 0, letter; i < words.length(); i += Character.charCount(letter)) {
             letter = words.codePointAt(i);
             if (!Character.isLetter(letter)) continue;
-            byte direction = Character.getDirectionality(letter);
-            boolean rtl = direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT
-                    || direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC;
-            if (rtl) rtlLetters++;
-            if (rtl || direction == Character.DIRECTIONALITY_LEFT_TO_RIGHT) letters++;
+            switch (Character.getDirectionality(letter)) {
+                case Character.DIRECTIONALITY_LEFT_TO_RIGHT:
+                    return LTR;
+                case Character.DIRECTIONALITY_RIGHT_TO_LEFT:
+                case Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC:
+                    return RTL;
+            }
         }
-        return rtlLetters > 0 && rtlLetters >= RTL_SHARE * letters;
+        return 0;
     }
 
     private static final class Paragraphs implements TextDirectionHeuristic {
@@ -196,10 +164,8 @@ public final class BidiStyle {
         @Override
         public boolean isRtl(CharSequence text, int start, int count) {
             CharSequence paragraph = text.subSequence(start, start + count);
-            boolean rtl = feed
-                    ? BidiStyle.isRtl(ACCOUNT_NAME.matcher(paragraph).replaceFirst(""))
-                    : BidiStyle.isRtl(paragraph) && !isMixedName(paragraph);
-            return rtl || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, count);
+            if (feed) paragraph = ACCOUNT_NAME.matcher(paragraph).replaceFirst("");
+            return opening(paragraph) == RTL || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, count);
         }
     }
 }
