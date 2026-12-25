@@ -42,6 +42,32 @@ public class BidiStyleTest {
         }
     }
 
+    /** The languages that the README names. */
+    @Test
+    public void everyNamedLanguageIsRtl() {
+        for (String text : Arrays.asList(
+                "لعبتي المفضلة هي minecraft!", // Arabic
+                "המשחק האהוב עליי הוא minecraft!", // Hebrew
+                "بازی مورد علاقه من minecraft است!", // Persian
+                "میرا پسندیدہ کھیل minecraft ہے!", // Urdu
+                "حەزم لە minecraft ە!", // Kurdish (Sorani)
+                "زما خوښه لوبه minecraft ده!", // Pashto
+                "منهنجي پسنديده راند minecraft آهي!", // Sindhi
+                "مەن minecraft نى ياخشى كۆرىمەن!", // Uyghur
+                "مینوں minecraft پسند اے!", // Punjabi (Shahmukhi)
+                "مےٚ چھُ minecraft پسند!", // Kashmiri
+                "איך האָב ליב minecraft!", // Yiddish
+                "އަހަރެން minecraft ކުޅެން!", // Dhivehi (Thaana)
+                "ܐܢܐ ܪܚܡ ܐܢܐ minecraft!", // Syriac
+                "ߒߞߏ minecraft!", // N'Ko
+                "𞤀𞤣𞤤𞤢𞤥 minecraft!")) { // Fulani (Adlam)
+            assertEquals(text, RTL, BidiStyle.textDirection(LTR, text));
+            assertTrue(text, isRtl(BidiStyle.PARAGRAPHS, text));
+            assertTrue(text, isRtl(BidiStyle.FEED_PARAGRAPHS, text));
+            assertEquals("\u2067" + text + "\u2069 ·", BidiStyle.inboxPreview(text + " ·"));
+        }
+    }
+
     @Test
     public void textThatOpensWithALatinLetterIsLeftAlone() {
         for (String text : Arrays.asList("minecraft هي لعبتي المفضلة", "🚨 OpenAI تنهي دعم أجهزة Mac بمعالجات Intel", "Barry باري",
