@@ -1,0 +1,40 @@
+name: Release
+
+# Pushing to the release branch builds, tests and publishes the version in gradle.properties.
+on:
+  push:
+    branches: [release]
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        run: |
+          version=$(sed -n 's/^version *= *//p' gradle.properties | tr -d '\r')
+          test "$version" = "$(jq -r .version patches-bundle.json)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build and test
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sh gradlew :patches:buildAndroid :extensions:bidi:testDebugUnitTest --console=plain
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -r .description patches-bundle.json | sed '1,2d' > notes.md
+          gh release create "v$VERSION" "patches/build/libs/patches-$VERSION.mpp" \
+            --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md --latest

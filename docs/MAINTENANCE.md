@@ -29,6 +29,6 @@
 
 ## A release
 
-1. Set `version` in `gradle.properties`, then run `./gradlew buildAndroid :extensions:bidi:testDebugUnitTest`.
-2. Create the release `v<version>` with `patches-<version>.mpp`.
-3. Update `patches-bundle.json` on `main`. Morphe Manager reads the version and the download link from it.
+1. Set `version` in `gradle.properties` and update `patches-bundle.json` to match, then commit on `main` without pushing it.
+2. `git push origin main:release`. GitHub Actions builds, runs the tests and creates the release `v<version>` with `patches-<version>.mpp`.
+3. When the release is there, `git push origin main`. Morphe Manager reads the version and the download link from `patches-bundle.json` on `main`, so it must not go first.
