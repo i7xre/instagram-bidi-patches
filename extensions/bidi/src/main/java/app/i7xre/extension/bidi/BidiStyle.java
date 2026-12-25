@@ -13,7 +13,6 @@ import android.text.StaticLayout;
 import android.text.TextDirectionHeuristic;
 import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
-import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -31,15 +30,21 @@ public final class BidiStyle {
     private static final char RTL_MARK = '\u200F';
     private static final char LTR_MARK = '\u200E';
 
-    /** Mentions and hashtags in Latin letters. A reply opens with one in any language, so they don't set the direction. */
-    private static final Pattern OPENING_NAME = Pattern.compile("[@#][\\p{script=Latin}\\p{N}_.]+");
-
     /**
-     * Where a caption needs marks: around these names, and before a later line that opens with a Latin word, which would
-     * pass for the account name. Android 9 rejects \p{IsLatin}.
+     * Mentions and hashtags in Latin letters. A reply opens with one in any language, so they don't set the direction.
+     * Android 9 rejects \p{IsLatin}.
      */
-    private static final Pattern CAPTION_MARKS = Pattern.compile("(?<![A-Za-z0-9_.+-])[@#][A-Za-z_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?"
-            + "|(?<=\n)(?=[0-9._]*[a-z][a-z0-9._]*\\s)");
+    private static final Pattern LATIN_NAME = Pattern.compile("[@#][\\p{script=Latin}\\p{N}_.]+");
+
+    /** What Instagram itself writes before a text, such as "You: " or "sam_1 commented: ". It stays LTR, whatever follows. */
+    private static final Pattern INTRO = Pattern.compile("[\u200E\u2066-\u2069]*(?:You|[a-z0-9._]{1,30})[\u200E\u2066-\u2069]*"
+            + "(?: [^\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\n]{0,120})?: ");
+
+    /** The names that need marks in a caption. */
+    private static final Pattern CAPTION_NAME = Pattern.compile("(?<![A-Za-z0-9_.+-])[@#][A-Za-z_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?");
+
+    /** A later line of a caption that opens like this would pass for the account name. */
+    private static final Pattern LIKE_ACCOUNT_NAME = Pattern.compile("[a-z0-9._]+\\s");
 
     /** The patch puts it before "less", and here it replaces the mark before "… more". */
     private static final String LABEL_MARK = "\u2063";
@@ -58,20 +63,25 @@ public final class BidiStyle {
 
     private BidiStyle() {}
 
-    /**
-     * Each paragraph follows its first letter, as Android and Unicode do by default. Text without a paragraph that opens
-     * with an RTL letter is left as Instagram has it.
-     */
+    /** The direction for a whole text. Text without an RTL paragraph is left as Instagram has it. */
     public static int textDirection(int direction, String text) {
         // Isolated text is skipped, so the preview below stays LTR.
-        if (direction != LTR || !TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length())) return direction;
+        if (direction != LTR || !hasRtl(text)) return direction;
+        String[] paragraphs = text.split("\n");
+        int openings = openings(paragraphs);
         int directions = 0;
-        for (String paragraph : text.split("\n")) directions |= opening(paragraph);
-        // LTR and RTL paragraphs together make CONTENT.
+        boolean opensOtherwise = false;
+        for (String paragraph : paragraphs) {
+            int own = direction(paragraph, (openings & RTL) != 0);
+            directions |= own;
+            opensOtherwise |= own != opening(paragraph);
+        }
+        // LTR and RTL paragraphs together make CONTENT, which only looks at first letters.
+        if (directions == CONTENT && opensOtherwise) return direction(text, true) == RTL ? RTL : CONTENT;
         return directions == 0 ? LTR : directions;
     }
 
-    /** Isolates an inbox preview that opens with an RTL letter, so that the dot after it stays before its time. */
+    /** Isolates an RTL inbox preview, so that the dot after it stays before its time. */
     public static String inboxPreview(String preview) {
         int direction = preview == null ? LTR : textDirection(LTR, preview);
         if (direction == LTR) return preview;
@@ -85,12 +95,24 @@ public final class BidiStyle {
         box.setPaddingRelative(box.getPaddingStart(), box.getPaddingTop(), box.getPaddingEnd() + gap, box.getPaddingBottom());
         box.addTextChangedListener(new TextWatcher() {
             private int ownAlignment = View.TEXT_ALIGNMENT_TEXT_START;
+            private int openings;
+            private boolean insideWord;
 
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+                int end = start + count;
+                insideWord = Math.abs(count - before) == 1 && (end > 0 && Character.isLetter(text.charAt(end - 1))
+                        || count < before && end < text.length() && Character.isLetter(text.charAt(end)));
+            }
 
             @Override
             public void afterTextChanged(Editable text) {
+                // Half a word doesn't count yet, unless it is the first.
+                int openingsBefore = openings;
+                openings = openings(text.toString().split("\n"));
+                if (insideWord && openingsBefore != 0) return;
                 int direction = textDirection(LTR, text.toString());
                 boolean rtl = direction != LTR;
                 box.setTextDirection(direction == RTL ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_FIRST_STRONG);
@@ -113,16 +135,25 @@ public final class BidiStyle {
      * and the @ or # of a Latin name (or an underscore at its end) would go to the wrong side.
      */
     public static SpannableStringBuilder appendCaption(SpannableStringBuilder start, CharSequence caption) {
-        if (!TextDirectionHeuristics.ANYRTL_LTR.isRtl(caption, 0, caption.length())) return start.append(caption);
+        if (!hasRtl(caption)) return start.append(caption);
 
-        int lineEnd = TextUtils.indexOf(caption, '\n');
-        if (PARAGRAPHS.isRtl(caption, 0, lineEnd < 0 ? caption.length() : lineEnd)) start.append(RTL_MARK);
+        String[] lines = caption.toString().split("(?<=\n)");
+        boolean rtlText = (openings(lines) & RTL) != 0;
         int copied = 0;
-        Matcher name = CAPTION_MARKS.matcher(caption);
-        while (name.find()) {
-            start.append(caption, copied, name.start()).append(LTR_MARK);
-            start.append(caption, name.start(), name.end()).append(LTR_MARK);
-            copied = name.end();
+        int lineStart = 0;
+        for (String line : lines) {
+            start.append(caption, copied, lineStart);
+            copied = lineStart;
+            // The layout sees one line at a time, so it needs the mark to know the others.
+            if (direction(line, rtlText) == RTL) start.append(RTL_MARK);
+            else if (lineStart > 0 && LIKE_ACCOUNT_NAME.matcher(line).lookingAt()) start.append(LTR_MARK);
+            Matcher name = CAPTION_NAME.matcher(line);
+            while (name.find()) {
+                start.append(caption, copied, lineStart + name.start()).append(LTR_MARK);
+                copied = lineStart + name.end();
+                start.append(caption, lineStart + name.start(), copied).append(LTR_MARK);
+            }
+            lineStart += line.length();
         }
         return start.append(caption, copied, caption.length());
     }
@@ -138,11 +169,43 @@ public final class BidiStyle {
                 .build();
     }
 
-    /** Direction of the first letter, or 0. */
-    private static int opening(CharSequence text) {
-        String words = OPENING_NAME.matcher(text).replaceAll("");
+    private static boolean hasRtl(CharSequence text) {
+        return TextDirectionHeuristics.ANYRTL_LTR.isRtl(text, 0, text.length());
+    }
+
+    /**
+     * Direction of a paragraph, or 0 if it has no letters. It is RTL if it opens with an RTL letter, or if most of its words
+     * are RTL; Unicode lets an app look at the whole text (UAX #9, HL1), and so does Apple since iOS 26. Half of the words
+     * are enough if another paragraph opens with an RTL letter.
+     */
+    private static int direction(CharSequence paragraph, boolean rtlText) {
+        int opening = opening(paragraph);
+        if (opening != LTR || !hasRtl(paragraph) || INTRO.matcher(paragraph).lookingAt()) return opening;
+        int majority = 0;
+        for (String word : LATIN_NAME.matcher(paragraph).replaceAll("").split("\\s+")) {
+            if (word.contains("://")) continue;
+            int direction = firstLetter(word);
+            majority += direction == RTL ? 1 : -direction;
+        }
+        return majority > 0 || majority == 0 && rtlText ? RTL : LTR;
+    }
+
+    /** Which directions the paragraphs open with. */
+    private static int openings(String[] paragraphs) {
+        int openings = 0;
+        for (String paragraph : paragraphs) openings |= opening(paragraph);
+        return openings;
+    }
+
+    private static int opening(CharSequence paragraph) {
+        return firstLetter(LATIN_NAME.matcher(paragraph).replaceAll(""));
+    }
+
+    /** Direction of the first letter or RTL mark, or 0. */
+    private static int firstLetter(String words) {
         for (int i = 0, letter; i < words.length(); i += Character.charCount(letter)) {
             letter = words.codePointAt(i);
+            if (letter == RTL_MARK) return RTL;
             if (!Character.isLetter(letter)) continue;
             switch (Character.getDirectionality(letter)) {
                 case Character.DIRECTIONALITY_LEFT_TO_RIGHT:
@@ -175,7 +238,7 @@ public final class BidiStyle {
                 paragraph = paragraph.replace(RTL_MARK + "…", LABEL_MARK + "…");
                 words = FEED_ADDITIONS.matcher(paragraph).replaceAll("");
             }
-            return opening(words) == RTL || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(paragraph, 0, count);
+            return direction(words, false) == RTL || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(paragraph, 0, count);
         }
     }
 }

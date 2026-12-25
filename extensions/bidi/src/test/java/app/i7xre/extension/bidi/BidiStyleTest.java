@@ -12,6 +12,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.content.pm.ApplicationInfo;
+import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.TextDirectionHeuristic;
 import android.view.Gravity;
@@ -69,11 +70,38 @@ public class BidiStyleTest {
     }
 
     @Test
-    public void textThatOpensWithALatinLetterIsLeftAlone() {
-        for (String text : Arrays.asList("minecraft هي لعبتي المفضلة", "🚨 OpenAI تنهي دعم أجهزة Mac بمعالجات Intel", "Barry باري",
-                "I love my كبسة ومندي", "See you in جدة on Friday", "Game of Thrones أفضل مسلسل", "Add to cart ما يضبط", "25 iPhone وصلت",
-                "https://example.com شوف هذا", "sales@example.com تواصل", "sam_1 commented: ما شاء الله 2027!", "@user hello مرحبا",
-                "hello مرحبا\n\nminecraft هي لعبتي", "é مرحبا")) {
+    public void textWithMostlyRtlWordsIsRtl() {
+        for (String text : Arrays.asList("minecraft هي لعبتي", "🚨 OpenAI تنهي دعم أجهزة Mac بمعالجات Intel", "OpenAI تنهي الدعم",
+                "HTML و CSS: تصميم و إنشاء مواقع الويب", "GTA זה המשחק הכי טוב", "https://example.com شوف", "@user hello مرحبا بك",
+                "OpenAI تنهي الدعم\n\nمرحبا", "OpenAI تنهي الدعم\nhttps://example.com/\nمرحبا بكم جميعا")) {
+            assertEquals(text, RTL, BidiStyle.textDirection(LTR, text));
+        }
+        for (String text : Arrays.asList("minecraft هي لعبتي", "OpenAI تنهي الدعم")) {
+            assertTrue(text, isRtl(BidiStyle.PARAGRAPHS, text));
+            assertTrue(text, isRtl(BidiStyle.FEED_PARAGRAPHS, "name " + text));
+            assertEquals("\u2067" + text + "\u2069 ·", BidiStyle.inboxPreview(text + " ·"));
+        }
+    }
+
+    @Test
+    public void halfOfTheWordsAreEnoughInAnRtlText() {
+        String post = "OneUI7 Beta 3 بعد دقائق 😉";
+        assertEquals(LTR, BidiStyle.textDirection(LTR, post));
+        assertEquals(RTL, BidiStyle.textDirection(LTR, post + "\n\nجاهزين؟"));
+        assertEquals(CONTENT, BidiStyle.textDirection(LTR, "Game of Thrones أفضل مسلسل\n\nجاهزين؟"));
+        String caption = BidiStyle.appendCaption(new SpannableStringBuilder("name "), post + "\nجاهزين؟").toString();
+        assertEquals("name \u200F" + post + "\n\u200Fجاهزين؟", caption);
+        assertTrue(isRtl(BidiStyle.FEED_PARAGRAPHS, caption.split("\n")[0]));
+        // A link alone has no RTL word, so it keeps its order.
+        assertEquals(CONTENT, BidiStyle.textDirection(LTR, "الرابط:\nhttps://example.com/"));
+    }
+
+    @Test
+    public void otherTextThatOpensWithALatinLetterIsLeftAlone() {
+        for (String text : Arrays.asList("Barry باري", "I love my كبسة ومندي", "See you in جدة on Friday", "Dinner with محمد وسارة",
+                "Game of Thrones أفضل مسلسل", "Add to cart ما يضبط", "25 iPhone وصلت", "sales@example.com تواصل", "@user hello مرحبا",
+                "You: كيف الحال يا شباب", "sam_1 commented: ما شاء الله 2027!", "\u2068sam_1\u2069 mentioned you in a comment: ما شاء الله تبارك الله",
+                "é مرحبا")) {
             assertEquals(text, LTR, BidiStyle.textDirection(LTR, text));
             assertFalse(text, isRtl(BidiStyle.PARAGRAPHS, text));
             assertSame(text, BidiStyle.inboxPreview(text));
@@ -82,9 +110,11 @@ public class BidiStyleTest {
 
     @Test
     public void paragraphsOfBothKindsFollowTheirOwnLetter() {
-        for (String text : Arrays.asList("مرحبا\nhello", "hello\nمرحبا", "OpenAI تنهي الدعم\n\nمرحبا")) {
+        for (String text : Arrays.asList("مرحبا\nhello", "hello\nمرحبا", "Hello my dear old friends\nOpenAI تنهي الدعم")) {
             assertEquals(text, CONTENT, BidiStyle.textDirection(LTR, text));
         }
+        // CONTENT would put the second paragraph on the left.
+        assertEquals(RTL, BidiStyle.textDirection(LTR, "مرحبا\nOpenAI تنهي الدعم\nhello"));
     }
 
     @Test
@@ -93,7 +123,7 @@ public class BidiStyleTest {
             for (String text : Arrays.asList("مرحبا", "@user مرحبا", "#مرحبا", "مرحبا hello there my friend")) {
                 assertTrue(text, isRtl(heuristic, text));
             }
-            for (String text : Arrays.asList("", "hello world", "123 😀", "Our shop is called ورد, visit us", "OpenAI تنهي الدعم")) {
+            for (String text : Arrays.asList("", "hello world", "123 😀", "Our shop is called ورد, visit us", "OpenAI تنهي")) {
                 assertFalse(text, isRtl(heuristic, text));
             }
             // Only the given range counts.
@@ -110,12 +140,12 @@ public class BidiStyleTest {
         assertTrue(isRtl(BidiStyle.FEED_PARAGRAPHS, "\u200E_a.very_long_account_name_\u200E \u200Fهلا"));
         assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "\u200Ename\u200E hello \u200F… more"));
         assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "alarabiya Learn the word سلام today"));
-        assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "alarabiya minecraft هي لعبتي"));
+        assertTrue(isRtl(BidiStyle.FEED_PARAGRAPHS, "alarabiya minecraft هي لعبتي"));
         // No letter outside the names, only the mark of "… more".
         assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, "\u200Ename\u200E 😍 #love \u200F… more"));
         // A later line that opens the same way is not an account name.
-        String caption = BidiStyle.appendCaption(new SpannableStringBuilder("name "), "Hi\nminecraft هي لعبتي\n25 ألف").toString();
-        assertEquals("name Hi\n\u200E\u200Eminecraft هي لعبتي\n25 ألف", caption);
+        String caption = BidiStyle.appendCaption(new SpannableStringBuilder("name "), "Hi\nlearn سلام today\n25 ألف").toString();
+        assertEquals("name Hi\n\u200Elearn سلام today\n\u200F25 ألف", caption);
         assertFalse(isRtl(BidiStyle.FEED_PARAGRAPHS, caption.split("\n")[1]));
         assertTrue(isRtl(BidiStyle.FEED_PARAGRAPHS, caption.split("\n")[2]));
     }
@@ -134,10 +164,10 @@ public class BidiStyleTest {
 
     @Test
     public void rtlCaptionIsKeptApartFromTheAccountName() {
-        for (String text : Arrays.asList("25 ألف ممرض", "\"لم يكمل\"\nhello", "مرحبا")) {
+        for (String text : Arrays.asList("25 ألف ممرض", "\"لم يكمل\"\nhello", "مرحبا", "OpenAI تنهي الدعم")) {
             assertEquals(text, "\u200F", startOfCaption(text));
         }
-        for (String text : Arrays.asList("", "hello", "25 things", "Learn the word سلام today", "hello\nمرحبا", "OpenAI تنهي الدعم")) {
+        for (String text : Arrays.asList("", "hello", "25 things", "Learn the word سلام today")) {
             assertEquals(text, "", startOfCaption(text));
         }
     }
@@ -153,7 +183,7 @@ public class BidiStyleTest {
         SpannableStringBuilder start = new SpannableStringBuilder("name ");
         BidiStyle.appendCaption(start, "مع @user و#BTS و#كأس، a@b.com\n@x");
         assertEquals("name \u200Fمع \u200E@user\u200E و\u200E#BTS\u200E و#كأس، a@b.com\n\u200E@x\u200E", start.toString());
-        assertEquals("hi\nمع \u200E@x\u200E", BidiStyle.appendCaption(new SpannableStringBuilder(), "hi\nمع @x").toString());
+        assertEquals("hi\n\u200Fمع \u200E@x\u200E", BidiStyle.appendCaption(new SpannableStringBuilder(), "hi\nمع @x").toString());
         assertEquals("hi @x", BidiStyle.appendCaption(new SpannableStringBuilder(), "hi @x").toString());
         assertTrue(isRtl(BidiStyle.FEED_PARAGRAPHS, "\u200E@a \u200E@b \u200E@c \u200E@d \u200E@e \u200E@f هلا"));
     }
@@ -203,6 +233,29 @@ public class BidiStyleTest {
         for (String text : Arrays.asList("مرحبا\nhello", "I love my كبسة ومندي", "")) {
             box.setText(text);
             assertEquals(text, View.TEXT_DIRECTION_FIRST_STRONG, box.getTextDirection());
+        }
+    }
+
+    @Test
+    public void aBoxWaitsForTheEndOfAWord() {
+        RuntimeEnvironment.getApplication().getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
+        TextView box = new TextView(RuntimeEnvironment.getApplication());
+        BidiStyle.followText(box);
+        box.setText("", TextView.BufferType.EDITABLE);
+        Editable text = box.getEditableText();
+        for (char letter : "minecraft هي لعبتي".toCharArray()) {
+            text.append(letter);
+            assertEquals(text.toString(), View.TEXT_DIRECTION_FIRST_STRONG, box.getTextDirection());
+        }
+        text.append('!');
+        assertEquals(View.TEXT_DIRECTION_RTL, box.getTextDirection());
+        text.clear();
+        text.append('م');
+        assertEquals(View.TEXT_DIRECTION_RTL, box.getTextDirection());
+        text.replace(0, 1, "مرحبا بك");
+        for (int i = 0; i < 4; i++) {
+            text.insert(i, "new ".substring(i, i + 1));
+            assertEquals(text.toString(), View.TEXT_DIRECTION_RTL, box.getTextDirection());
         }
     }
 

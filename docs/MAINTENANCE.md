@@ -2,7 +2,7 @@
 
 ## How it works
 
-`BidiStyle.java` decides the direction: each paragraph follows its first letter, the default of Android and of [Unicode](https://www.unicode.org/reports/tr9/#P2) (P2, P3). Mentions and hashtags in Latin letters are skipped, because a reply opens with one in any language. Text that opens with a Latin letter stays as Instagram has it, also when the rest is Arabic: rules that count words guess wrong too often. `BidiPatch.kt` connects it to Instagram:
+`BidiStyle.java` decides the direction: a paragraph is right-to-left if its first letter is, the default of Android and of [Unicode](https://www.unicode.org/reports/tr9/#P2) (P2, P3), or if more than half of its words are. Unicode allows such a rule (HL1), and Apple looks at the content too [since iOS 26](https://developer.apple.com/videos/play/wwdc2025/222/). Half of the words are enough when another paragraph opens with a right-to-left letter. Links, and mentions and hashtags in Latin letters, don't count. Instagram's own "You: …" and "name commented: …" stay left-to-right. `BidiPatch.kt` connects it to Instagram:
 
 | Place | If it is not found |
 |---|---|
