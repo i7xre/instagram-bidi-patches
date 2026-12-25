@@ -29,7 +29,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          sh gradlew :patches:buildAndroid :extensions:bidi:testDebugUnitTest --console=plain
+          set -o pipefail
+          sh gradlew :patches:buildAndroid :extensions:bidi:testDebugUnitTest --console=plain 2>&1 | tee build.log
+
+      # Logs need a GitHub login, annotations don't.
+      - name: Show the error
+        if: failure()
+        run: |
+          test -f build.log || exit 0
+          error=$(grep -E -A4 'went wrong|FAILED|error:|^e: ' build.log | head -40)
+          error=${error//'%'/%25}
+          echo "::error::${error//$'\n'/%0A}"
 
       - name: Publish
         env:
