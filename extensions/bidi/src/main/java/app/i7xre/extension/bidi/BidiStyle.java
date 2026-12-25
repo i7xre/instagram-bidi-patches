@@ -41,8 +41,14 @@ public final class BidiStyle {
     private static final Pattern CAPTION_MARKS = Pattern.compile("(?<![A-Za-z0-9_.+-])[@#][A-Za-z_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?"
             + "|(?<=\n)(?=[0-9._]*[a-z][a-z0-9._]*\\s)");
 
-    /** The account name that opens a caption or a comment preview in the feed, with a mark on both sides or on none. */
-    private static final Pattern ACCOUNT_NAME = Pattern.compile("^(\u200E?)[a-z0-9._]+\\1\\s");
+    /** The patch puts it before "less", and here it replaces the mark before "… more". */
+    private static final String LABEL_MARK = "\u2063";
+
+    /**
+     * What Instagram adds to a caption or a comment preview in the feed: the account name before it, with a mark on both
+     * sides or on none, and "more" or "less" after it.
+     */
+    private static final Pattern FEED_ADDITIONS = Pattern.compile("^(\u200E?)[a-z0-9._]+\\1\\s|" + LABEL_MARK + ".*");
 
     /** For laid out text: the rule of {@link #textDirection}, for each paragraph. */
     public static final TextDirectionHeuristic PARAGRAPHS = new Paragraphs(false);
@@ -163,9 +169,13 @@ public final class BidiStyle {
 
         @Override
         public boolean isRtl(CharSequence text, int start, int count) {
-            CharSequence paragraph = text.subSequence(start, start + count);
-            if (feed) paragraph = ACCOUNT_NAME.matcher(paragraph).replaceFirst("");
-            return opening(paragraph) == RTL || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, count);
+            String paragraph = text.subSequence(start, start + count).toString();
+            String words = paragraph;
+            if (feed) {
+                paragraph = paragraph.replace(RTL_MARK + "…", LABEL_MARK + "…");
+                words = FEED_ADDITIONS.matcher(paragraph).replaceAll("");
+            }
+            return opening(words) == RTL || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(paragraph, 0, count);
         }
     }
 }

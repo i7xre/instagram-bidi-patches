@@ -121,6 +121,18 @@ public class BidiStyleTest {
     }
 
     @Test
+    public void moreAndLessAreNotPartOfTheCaption() {
+        for (String label : Arrays.asList(" \u2063أقل", " \u2063less", " \u200F… المزيد", " \u200F… more")) {
+            assertFalse(label, isRtl(BidiStyle.FEED_PARAGRAPHS, "#NASA #Space" + label));
+            assertFalse(label, isRtl(BidiStyle.FEED_PARAGRAPHS, "hello" + label));
+            assertTrue(label, isRtl(BidiStyle.FEED_PARAGRAPHS, "#NASA مرحبا" + label));
+            assertTrue(label, isRtl(BidiStyle.FEED_PARAGRAPHS, "#عرب #Space" + label));
+            // A line without letters goes with its label, as without the patch.
+            assertEquals(label, label.matches(".*[أ-ي]"), isRtl(BidiStyle.FEED_PARAGRAPHS, "😍 25" + label));
+        }
+    }
+
+    @Test
     public void rtlCaptionIsKeptApartFromTheAccountName() {
         for (String text : Arrays.asList("25 ألف ممرض", "\"لم يكمل\"\nhello", "مرحبا")) {
             assertEquals(text, "\u200F", startOfCaption(text));

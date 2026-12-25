@@ -115,6 +115,9 @@ private object FeedLayoutFingerprint : Fingerprint(
 private const val APPEND = "append"
 private const val RTL_MARK = "\u200F"
 private const val LTR_MARK = "\u200E"
+
+/** The same as in BidiStyle. */
+private const val LABEL_MARK = "\u2063"
 private const val SPANNABLE_BUILDER = "Landroid/text/SpannableStringBuilder;"
 
 /**
@@ -158,6 +161,18 @@ private object CaptionAccountFingerprint : Fingerprint(
         string(RTL_MARK),
         methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND),
         string(" "),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND, location = MatchAfterImmediately()),
+    ),
+)
+
+/** Adds a space and "less" to a full caption. */
+private object LessLabelFingerprint : Fingerprint(
+    returnType = SPANNABLE_BUILDER,
+    parameters = listOf("Landroid/content/Context;", "L", STRING, STRING),
+    filters = listOf(
+        methodCall(definingClass = "Landroid/content/res/Resources;", name = "getString"),
+        string(" ", location = MatchAfterWithin(5)),
+        methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND, location = MatchAfterImmediately()),
         methodCall(definingClass = SPANNABLE_BUILDER, name = APPEND, location = MatchAfterImmediately()),
     ),
 )
@@ -293,7 +308,14 @@ val bidiPatch = bytecodePatch(
             }
         }
 
-        // "… more" starts with an RTL mark only in an RTL interface. The mark changes nothing in an LTR caption.
+        // Without a mark, "less" in an RTL interface would set the direction of a line of Latin hashtags.
+        LessLabelFingerprint.matchOrNull()?.let { match ->
+            val index = match.instructionMatches[1].index
+            val register = match.method.getInstruction<OneRegisterInstruction>(index).registerA
+            match.method.replaceInstruction(index, "const-string v$register, \" $LABEL_MARK\"")
+        }
+
+        // "… more" starts with an RTL mark only in an RTL interface. BidiStyle ignores the mark in an LTR caption.
         FullCaptionFingerprint.matchOrNull()?.classDef?.let { caption ->
             fun Instruction.isMark() = getReference<StringReference>()?.string == RTL_MARK
             // 456 and 458 add the mark in a method of its own, and also check the interface before they call it.
